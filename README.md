@@ -65,6 +65,7 @@ AWall 是 Windows 动态桌面壁纸工具，支持 MP4、Wallpaper Engine 的 P
   - 动态壁纸（视频、PKG、网页）：装饰块叠在壁纸页面上，不另开窗口，也不多开浏览器进程。
   - 图片壁纸和网页快照：装饰块合成进交给 Windows 的那张图。块里有会变的内容（比如时钟）时，每分钟重新合成一次，时间对齐到整分。
   - 用 mpv 播放器放视频时，没有网页可画，装饰块不显示。
+  - 日期卡和月历的底色、强调色取自当前壁纸，换壁纸后跟着变。块和网页壁纸都可以订阅本机数据（目前有壁纸配色、空闲时间、时区），用 `AWallCmd data.list` 查看。
   - 内置块在 `bin\blocks`。自己做或让 AI 生成的块放进 `library\blocks\<名字>\`，格式见 [AI 网页壁纸生成指南](docs/AI-WALLPAPER-PROMPT.md#桌面装饰块)。
 - **编辑桌面**：从托盘“编辑桌面”进入，或者在桌面右键菜单里选“编辑桌面（AWall）”（Windows 11 在“显示更多选项”里）。
   - 进入后会最小化所有窗口，每块屏铺一层带网格的编辑层。分区和装饰块都显示成可以拖动的框，右下角可以改大小，位置会对齐网格。
@@ -119,6 +120,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `.\bin\AWall.exe --test-transitions` | 使用素材库中的 MP4 和 PKG 验证切换、失败回滚和布局恢复，各需至少一项 | `transition-test.json` |
 | `.\bin\AWall.exe --test-fences` | 分区：规则归类、存盘、文件夹分区的显示 / 监听 / 重命名、系统菜单、收起、窗口丢失后重新挂载、桌面接管。会读取桌面（不修改），并短暂隐藏桌面图标 | `fence-test.json` |
 | `.\bin\AWall.exe --test-blocks` | 装饰块：块库、放置与存盘、在网页 / 视频 / PKG 壁纸页面上绘制、移动和移除、图片合成；编辑模式的编辑层与拖动；资源管理器右键菜单的注册和移除（测完恢复原样）。会短暂显示编辑层 | `block-test.json` |
+| `.\bin\AWall.exe --test-data` | 数据频道：按需启停与去重，`time` / `idle` / `theme` 的读取，送进块和 HTML 壁纸（截图取色）、推送变化、重新加载后补发、图片合成，桌面隐藏时停止采集并对比 CPU。会在 `library\blocks` 里临时建一个测试块，测完删除 | `data-test.json` |
 | `.\bin\AWall.exe --test-desktop` | 桌面块的挂载、揭开、透明背景实验，以及图标显隐和异常退出恢复。会短暂隐藏桌面图标；没有全屏程序时会切换两次“显示桌面” | `desktop-test.json` |
 
 `--test-library` 支持 `--perf-seconds=N` 调整每项采样时间。测试 mpv 时可以加 `--video-backend=mpv`，并运行包含 mpv 的构建。首帧和截图可用于定位播放问题，特效还原程度需要对照原场景检查。

@@ -318,7 +318,7 @@ public partial class WallpaperService {
   if(!transitioning&&(players.Any(p=>!Native.IsWindow(p.Handle))||(recoveryPlan!=null&&players.Count==0&&recoveryAttempts<5&&DateTime.UtcNow>=nextRecovery))){RebuildDesktop();return;}
   foreach(var p in previousPlayers.Concat(players).Where(p=>Native.IsWindow(p.Handle))){if(p.ParentHandle!=IntPtr.Zero&&!DesktopHost.IsHealthy(p.ParentHandle))p.Attach();if(p.Ready){p.Pause((transitioning&&covers.Count>0&&previousPlayers.Contains(p))||manualPause||locked||covered);}}
   foreach(var cover in covers){if(!DesktopHost.IsHealthy(cover.ParentHandle))cover.Attach();cover.Raise();}
-  coveredNow=covered;
+  coveredNow=covered;UpdateDemand(manualPause||locked||covered);
   Notify();
  }catch(Exception e){Say("桌面恢复失败："+e.Message);}}
  // Explorer restarted (TaskbarCreated): re-mount every display.

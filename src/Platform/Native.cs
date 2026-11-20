@@ -20,6 +20,8 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 public static class Native {
  public delegate bool EnumProc(IntPtr h, IntPtr p);
+ [StructLayout(LayoutKind.Sequential)] public struct LastInputInfo {public uint Size,Time;}
+ [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LastInputInfo info);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string n);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string n);
  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f,IntPtr p);

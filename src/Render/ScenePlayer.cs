@@ -338,8 +338,21 @@ public sealed class ScenePlayer : IDisposable {
  public void SetBlocks(string json){blocksJson=String.IsNullOrEmpty(json)?"[]":json;ApplyBlocks();}
  async void ApplyBlocks(){
   if(disposed||!blocksInstalled||View.CoreWebView2==null)return;
-  try{await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocks && window.__awallBlocks("+blocksJson+")");if(paused==true)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause(true)");}
+  try{
+   // Data first: blocks that load afterwards get the current values from the overlay.
+   foreach(var pair in data.ToList())await View.CoreWebView2.ExecuteScriptAsync(DataScript(pair.Key,pair.Value));
+   await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocks && window.__awallBlocks("+blocksJson+")");if(paused==true)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause(true)");
+  }
   catch(Exception ex){Write("BLOCKS apply "+ex.Message);}
+ }
+ // ---- Data channels (DataHub): latest JSON per channel, re-sent after every navigation.
+ readonly Dictionary<string,string> data=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+ static string DataScript(string channel,string json){return "window.__awallData && window.__awallData("+new JavaScriptSerializer().Serialize(channel)+","+json+")";}
+ public void SetAllData(Dictionary<string,string> values){data.Clear();if(values!=null)foreach(var pair in values)data[pair.Key]=pair.Value;}
+ public async void SetData(string channel,string json){
+  data[channel]=json;
+  if(disposed||!blocksInstalled||View.CoreWebView2==null)return;
+  try{await View.CoreWebView2.ExecuteScriptAsync(DataScript(channel,json));}catch(Exception ex){Write("DATA "+ex.Message);}
  }
  // Snapshots wait until every block has loaded (or the timeout).
  public async Task<bool> BlocksReady(int timeoutMs){

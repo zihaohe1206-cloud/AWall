@@ -7,13 +7,14 @@ namespace AWall {
 // the wallpaper decides their hue, and its most saturated colour family becomes the selection / accent.
 public sealed class FencePalette {
  public Color Back,Line,Hover,Selected,Text,Muted,Accent;
+ public Color Average=Color.FromRgb(0x20,0x24,0x2C); // the wallpaper's mean colour (theme data channel)
  public static readonly FencePalette Default=new FencePalette(){
   Back=Color.FromRgb(0x1F,0x22,0x29),Line=Color.FromRgb(0x34,0x3A,0x46),Hover=Color.FromRgb(0x2C,0x31,0x3B),Selected=Color.FromRgb(0x33,0x49,0x6E),
   Text=Color.FromRgb(0xF0,0xF2,0xF7),Muted=Color.FromRgb(0x9A,0xA3,0xB5),Accent=Color.FromRgb(0x5E,0xA8,0xFF)};
  public static FencePalette From(Color average,Color accent){
   double h,s,l,ah,as_,al;WallpaperPalette.ToHsl(average,out h,out s,out l);WallpaperPalette.ToHsl(accent,out ah,out as_,out al);
   double tint=Math.Min(s,0.32);// a hint of the wallpaper's hue, never a loud card
-  return new FencePalette(){
+  return new FencePalette(){Average=average,
    Back=WallpaperPalette.FromHsl(h,tint,0.13),Line=WallpaperPalette.FromHsl(h,tint,0.24),Hover=WallpaperPalette.FromHsl(h,tint,0.19),
    Selected=WallpaperPalette.FromHsl(ah,Math.Max(0.30,Math.Min(as_,0.55)),0.32),
    Text=Color.FromRgb(0xF0,0xF2,0xF7),Muted=WallpaperPalette.FromHsl(h,Math.Min(s,0.14),0.68),

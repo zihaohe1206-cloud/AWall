@@ -2,10 +2,49 @@
 // A desktop child window cannot be transparent (see --test-desktop), so blocks are not windows: every
 // wallpaper page (video, PKG scene, HTML) gets this fixed layer on top, and each block is an iframe
 // (or an <img>) from https://blocks.awall.local/ or https://userblocks.awall.local/.
-// The host calls window.__awallBlocks(list) with positions in device pixels of the display.
+// The host calls window.__awallBlocks(list) with positions in device pixels of the display, and
+// window.__awallData(channel, value) for data channels (DataHub): each block only receives the
+// channels listed in its awall.json "data"; the wallpaper page itself gets them as "awall:data" events.
+// Injected into every frame: inside a block frame it provides window.awall instead (see blockApi).
 (function () {
-  if (window.top !== window || window.__awallBlocks) return;
-  var root = null, list = [], paused = false;
+  function sourceOf(name) {
+    name = String(name || '').trim();
+    if (name.indexOf(':') >= 0) return name;
+    var dot = name.indexOf('.');
+    return (dot < 0 ? name : name.slice(0, dot)).toLowerCase();
+  }
+
+  // ---- Inside a block: awall.on(channel, fn), awall.data, awall.paused.
+  if (window.top !== window) {
+    var host = location.hostname;
+    if ((host !== 'blocks.awall.local' && host !== 'userblocks.awall.local') || window.awall) return;
+    var values = {}, subs = {};
+    var api = {
+      host: 'AWall', paused: false, data: values,
+      on: function (channel, fn) {
+        var key = sourceOf(channel);
+        if (typeof fn !== 'function' || !key) return;
+        (subs[key] = subs[key] || []).push(fn);
+        if (Object.prototype.hasOwnProperty.call(values, key)) try { fn(values[key]); } catch (e) {}
+      }
+    };
+    window.addEventListener('message', function (e) {
+      var d = e.data;
+      if (e.source !== window.parent || !d) return;
+      if (d.awallData && d.awallData.channel) {
+        var key = d.awallData.channel;
+        values[key] = d.awallData.value;
+        var list = subs[key] || [];
+        for (var i = 0; i < list.length; i++) try { list[i](d.awallData.value); } catch (err) {}
+      } else if (d.awall === 'pause' || d.awall === 'resume') api.paused = d.awall === 'pause';
+    });
+    try { Object.defineProperty(window, 'awall', { value: api, writable: false, configurable: false }); } catch (e) { window.awall = api; }
+    return;
+  }
+
+  if (window.__awallBlocks) return;
+  var root = null, list = [], paused = false, store = {}, delivered = {};
+  window.__awallDataStore = store;
   function ensure() {
     if (root && root.isConnected) return root;
     root = document.createElement('div');
@@ -15,6 +54,18 @@
     return root;
   }
   function post(el, p) { try { if (el.contentWindow) el.contentWindow.postMessage({ awall: p ? 'pause' : 'resume' }, '*'); } catch (e) {} }
+  function wants(el, channel) {
+    var d = el.__awallData || [];
+    for (var i = 0; i < d.length; i++) if (sourceOf(d[i]) === channel) return true;
+    return false;
+  }
+  function send(el, channel) {
+    if (el.tagName !== 'IFRAME' || !wants(el, channel) || !el.contentWindow) return;
+    try {
+      el.contentWindow.postMessage({ awallData: { channel: channel, value: store[channel] } }, '*');
+      var key = el.dataset.key; delivered[key] = (delivered[key] || 0) + 1;
+    } catch (e) {}
+  }
   function render() {
     if (!document.documentElement) return;
     var r = ensure(), dpr = window.devicePixelRatio || 1, keep = {};
@@ -26,11 +77,19 @@
         el = document.createElement(b.kind === 'image' ? 'img' : 'iframe');
         el.dataset.key = b.key; el.dataset.src = b.src;
         if (el.tagName === 'IFRAME') { el.setAttribute('scrolling', 'no'); el.setAttribute('sandbox', 'allow-scripts'); el.setAttribute('tabindex', '-1'); }
-        (function (node) { node.addEventListener('load', function () { node.dataset.loaded = '1'; if (paused) post(node, true); }); node.addEventListener('error', function () { node.dataset.loaded = '1'; }); })(el);
+        (function (node) {
+          node.addEventListener('load', function () {
+            node.dataset.loaded = '1';
+            for (var c in store) send(node, c);
+            if (paused) post(node, true);
+          });
+          node.addEventListener('error', function () { node.dataset.loaded = '1'; });
+        })(el);
         el.style.cssText = 'position:absolute;border:0;margin:0;padding:0;background:transparent;color-scheme:normal;object-fit:contain;';
         el.src = b.src;
         r.appendChild(el);
       }
+      el.__awallData = b.data || [];
       el.style.left = (b.x / dpr) + 'px'; el.style.top = (b.y / dpr) + 'px';
       el.style.width = (b.w / dpr) + 'px'; el.style.height = (b.h / dpr) + 'px';
       keep[b.key] = 1;
@@ -42,6 +101,14 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render, { once: true }); else render();
     return list.length;
   };
+  window.__awallData = function (channel, value) {
+    store[channel] = value;
+    if (root) for (var i = 0; i < root.children.length; i++) if (root.children[i].dataset.loaded === '1') send(root.children[i], channel);
+    try { window.dispatchEvent(new CustomEvent('awall:data', { detail: { channel: channel, value: value } })); } catch (e) {}
+    return true;
+  };
+  // Messages delivered per block key (self-test).
+  window.__awallDataDelivered = function () { return delivered; };
   // True once every block finished loading (snapshots wait for it).
   window.__awallBlocksReady = function () {
     if (list.length === 0) return true;

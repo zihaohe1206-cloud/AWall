@@ -13,29 +13,12 @@ public partial class MainWindow {
  void StartFences(){
   fences.Status+=SetStatus;
   wallpaper.DisplaysChanged+=delegate{fences.DisplaysChanged();};
-  // Fence colours follow each display's wallpaper: re-pick shortly after a switch (the new frame is up)
-  // and when a fence appears on a display that has no palette yet.
-  themeTimer.Tick+=delegate{themeTimer.Stop();UpdateFenceTheme(true);};
-  wallpaper.Changed+=delegate{if(!wallpaper.Loading)ScheduleFenceTheme();};
-  fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleFenceTheme();};
+  // Fence colours follow each display's wallpaper (MainWindow.Data: UpdateTheme); a fence on a display
+  // that has no palette yet gets one.
+  fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleTheme();};
   try{fences.Start(Path.Combine(AppPaths.Data,"fences.json"));}catch(Exception e){SetStatus("桌面分区启动失败："+e.Message);}
   StartBlocks();
- }
- readonly System.Windows.Threading.DispatcherTimer themeTimer=new System.Windows.Threading.DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(900)};
- bool themeBusy;
- void ScheduleFenceTheme(){if(fences.Store==null||fences.Views.Count==0)return;themeTimer.Stop();themeTimer.Start();}
- internal async System.Threading.Tasks.Task UpdateFenceTheme(bool animate){
-  if(themeBusy){ScheduleFenceTheme();return;}themeBusy=true;
-  try{
-   foreach(var display in fences.FenceDisplays){
-    var screen=Forms.Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==display);if(screen==null)continue;
-    string frame=Path.Combine(AppPaths.Data,"theme-"+display.Trim('\\','.')+".jpg");
-    string image=await wallpaper.ThemeImageAsync(screen,frame);
-    var palette=await System.Threading.Tasks.Task.Run(delegate{return WallpaperPalette.FromImage(image);});
-    fences.SetPalette(display,palette,animate&&fences.HasPalette(display));
-   }
-  }catch(Exception e){SetStatus("分区取色失败："+e.Message);}
-  finally{themeBusy=false;}
+  StartData();
  }
  void RegisterFenceCommands(){
   commands.Register("fence.list","fence.list","列出桌面分区",delegate(CommandArgs a){
@@ -70,7 +53,7 @@ public partial class MainWindow {
    fences.SetDoubleClickHide(a.Flag("on",true));
    return CommandResult.Success(fences.Store.DoubleClickHide?(fences.DoubleClickRunning?"已开启双击桌面空白处隐藏。":"已开启，但鼠标钩子没有装上，见状态栏。"):"已关闭双击隐藏。");
   });
-  commands.Register("fence.theme","fence.theme","按当前壁纸重新给分区取色",delegate(CommandArgs a){var t=UpdateFenceTheme(true);return CommandResult.Success("正在按壁纸重新取色。");});
+  commands.Register("fence.theme","fence.theme","按当前壁纸重新取色（分区和 theme 数据频道）",delegate(CommandArgs a){var t=UpdateTheme(true);return CommandResult.Success("正在按壁纸重新取色。");});
   commands.Register("fence.refresh","fence.refresh","重新读取桌面和分区文件夹",delegate(CommandArgs a){fences.Refresh();return CommandResult.Success("已刷新，桌面上有 "+fences.DesktopCount+" 项。");});
  }
  static List<string> CsvList(string v){return String.IsNullOrEmpty(v)?new List<string>():v.Split(new[]{',','，',';'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.Trim()).Where(x=>x.Length>0).ToList();}

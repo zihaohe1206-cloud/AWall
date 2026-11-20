@@ -12,7 +12,7 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
 
 现有的 MP4 / PKG / HTML 壁纸就是 `Wallpaper` 层的实时内容；AI 生成的 HTML 壁纸已经是内容包的雏形。
 
-已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐、分区、装饰块（`belowIcons` 层，画进壁纸）和编辑桌面（见下文和第 3 节）。还没有数据源（路线图第 6 步）。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
+已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐、分区、装饰块（`belowIcons` 层，画进壁纸）、编辑桌面和数据频道的 `time` / `theme` / `idle`（见下文和第 3 节）。其余频道和场景见路线图第 6 步。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
 
 ### AboveIcons 层与图标显隐
 
@@ -141,9 +141,28 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
   - **快照档**（网页）：快照页本身就带着块。截图前会等所有块加载完（`BlocksReady`，最多 4 秒）。
   - **静态屏的刷新**：块里有 `realtime` 内容时每 60 秒重绘，对齐到整分后 1 秒；`interval` 块按它的间隔（最少 60 秒）；`static` 块只画一次。
 - **限制**：
-  - 块页面运行在沙箱里，不能联网，CDN 库也不行。只能自己算的数据（例如时间）可以直接用；其他数据要等第 6 步的数据源。
+  - 块页面运行在沙箱里，不能联网，CDN 库也不行。本机数据通过下面的“数据频道”拿到。
   - mpv 后端没有页面，不显示装饰块，状态栏会提示。
   - 块的可调参数（`awall-properties`）还没接入。
+
+### 数据频道（已实现：`time` / `theme` / `idle`）
+
+- **主程序**：`Features/Desktop/DataHub`，每个频道一个 `DataSource`。值变了才推，同一个 JSON 发给所有订阅者。
+  - `time`：`{zone, name, offset}`。页面自己算时间，这个频道只在时区或系统时间改变时推送。
+  - `theme`：按显示器分别取色，`{average, accent, selected, back, line, text, muted, dark, luminance}`，和分区用的是同一套配色（`WallpaperPalette`）。
+    - 壁纸变了（每屏的壁纸文件不同了）才重新取色，时间在切换完成约 0.9 秒后；
+    - 取色的显示器 = 有分区的显示器 + 有块或壁纸订阅了 `theme` 的显示器；
+    - 图片壁纸用原图取色，不用合成了块的那张。
+  - `idle`：`{idle 秒数, locked, away}`。有订阅时每秒读一次 `GetLastInputInfo`，离开满 300 秒算 `away`。
+- **谁订阅**：块在 `awall.json` 的 `data` 里声明；HTML 壁纸用 `<meta name="awall-data" content="theme, idle">` 声明（`WebPresent` 解析）。`sys.cpu` 这样的名字归到 `sys` 频道。
+- **按需采集**：`WallpaperService.Tick`（每 2 秒）把未暂停、已就绪的实时播放器订阅的频道交给 `DataHub.SetDemand`，没人订阅的频道停止采集。壁纸暂停、被全屏窗口盖住、锁屏时，所有频道都停。
+- **怎么送进页面**：
+  - 主程序调用页面里的 `window.__awallData(频道, 值)`，`blocks-overlay.js` 记下最新值，再用 `postMessage({awallData:{channel, value}})` 发给声明了这个频道的块 iframe。块加载完成时，会补发一次已有的值。
+  - `ScenePlayer` 保存每个频道的最新值，页面每次导航完成后先重发数据，再下发块。新建的播放器通过 `Player.DataFor` 带上当前值。
+  - 块里的 `window.awall` 由同一个脚本注入：在块的 iframe 里运行时，它提供 `awall.on(频道, 回调)`、`awall.data`、`awall.paused`。订阅时已经有值的话，回调会立刻执行一次。
+  - HTML 壁纸用 `web-shim.js` 里同名的 `awall.on`，值来自 `awall:data` 事件。
+- **静态屏**：图片和快照屏合成时，读一次当前值。`theme`、`time` 这类“变了才推”的频道变化时，会触发这块屏重新合成一次；`idle` 这类连续变化的频道只在下次定时刷新时更新。
+- 内置的 `date` / `calendar` 块订阅了 `theme`：卡片底色、边框和强调色跟着壁纸变。
 
 ### 编辑桌面（`Features/Desktop/DesktopEditor`）
 
@@ -182,9 +201,9 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | Core | `src/Core` | 纯数据与规则：素材模型与扫描（`Item`、`LibraryScanner`、`WeImport`）、设置（`AppSettings`）、布局模型（`SavedLayout`）、命令总线（`CommandBus`） | 引用 UI、Render、Platform；调用 Windows 窗口 API |
 | Platform | `src/Platform` | Windows 相关能力：桌面宿主挂载（`DesktopHost`，含 `AboveIcons` 挂载与揭开）、图标显隐（`DesktopIcons`）、Shell 项目与右键菜单（`ShellItems`）、双击空白桌面（`DesktopDoubleClick`）、Win32 声明（`Native`）、系统壁纸（`SystemWallpaper`）、开机启动（`Autostart`）、锁屏（`LockScreen` + `Set-LockImage.ps1`）、系统静态背景截图（`StartupBackdrop`） | 引用 UI |
 | Render | `src/Render` | 产生像素：WebView2 场景宿主（`ScenePlayer` + `scene/`）、mpv（`MpvPlayer`）、桌面播放窗口（`Player`）、切换遮罩（`TransitionCover`）、CDN 缓存（`WebCdn`） | 引用 UI |
-| Features | `src/Features` | 产品线：`Wallpaper`（播放控制器 `WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、预热播放器、暂停规则、桌面恢复、轮播、布局保存；HTML 参数 `WebProperties`）、`Desktop`（层 / 块 / 场景模型、呈现策略、块窗口 `BlockWindow`、分区 `FenceService` / `FenceView` / `FenceModel` / `WallpaperPalette`） | 引用 UI |
+| Features | `src/Features` | 产品线：`Wallpaper`（播放控制器 `WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、预热播放器、暂停规则、桌面恢复、轮播、布局保存；HTML 参数 `WebProperties`）、`Desktop`（层 / 块 / 场景模型、呈现策略、块窗口 `BlockWindow`、分区 `FenceService` / `FenceView` / `FenceModel` / `WallpaperPalette`、数据频道 `DataHub`） | 引用 UI |
 | UI | `src/UI` | 展示和转发：主窗口（按关注点拆成 partial）、托盘、主题、参数窗口、导入窗口 | 自己实现业务规则；绕过命令表 |
-| Diagnostics | `src/Diagnostics` | 自检和性能测量（`PerfProbe`、`MainWindow.SelfTest`、`MainWindow.DesktopTest`、`MainWindow.FenceTest`） | 被正式功能依赖 |
+| Diagnostics | `src/Diagnostics` | 自检和性能测量（`PerfProbe`、`MainWindow.SelfTest`、`MainWindow.DesktopTest`、`MainWindow.FenceTest`、`MainWindow.BlockTest`、`MainWindow.DataTest`） | 被正式功能依赖 |
 
 ### 规则
 
@@ -224,7 +243,9 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `fence.add` | `kind=rule preset=<预设>`、`kind=rule title= [ext=] [keywords=] [days=]`、`kind=free [title=]` 或 `kind=folder folder= [title=]`，都可加 `[display=1..n]` | 新建分区；预设见 `fence.add` 的用法说明 |
 | `fence.remove` / `fence.set` | `id=`；`set` 可改 `title` `collapsed` `x` `y` `width` `height` | 删除（文件不动）/ 修改分区 |
 | `fence.lock` | `on=on\|off` | 锁定 / 解锁布局 |
-| `fence.theme` | | 按当前壁纸重新给分区取色 |
+| `fence.theme` | | 按当前壁纸重新取色（分区和 `theme` 频道） |
+| `data.list` | | 列出数据频道：是否在采集、推送次数、当前值（`theme` 按显示器列出） |
+| `data.get` | `channel=<频道> [display=1..n]` | 读取一个频道的当前值 |
 | `desktop.clean` | `[on=on\|off]` | 干净桌面：隐藏 / 恢复图标和全部分区，不带参数时切换，等同双击桌面空白处 |
 | `desktop.double-click` | `on=on\|off` | 双击空白桌面隐藏的开关，默认开启 |
 | `block.list` / `block.reload` | | 列出块库和已放置的装饰块 / 重新扫描块库 |

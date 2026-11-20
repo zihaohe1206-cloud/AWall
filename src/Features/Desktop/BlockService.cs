@@ -118,8 +118,14 @@ public sealed class BlockService {
  public string JsonFor(string display){
   var list=new List<object>();
   foreach(var p in On(display)){var b=Block(p.Block);if(b==null)continue;
-   list.Add(new Dictionary<string,object>{{"key",p.Id},{"src",b.Url},{"kind",b.Manifest.Kind},{"x",p.X},{"y",p.Y},{"w",p.Width},{"h",p.Height}});}
+   list.Add(new Dictionary<string,object>{{"key",p.Id},{"src",b.Url},{"kind",b.Manifest.Kind},{"x",p.X},{"y",p.Y},{"w",p.Width},{"h",p.Height},{"data",b.Manifest.Data}});}
   return new JavaScriptSerializer().Serialize(list);
+ }
+ // Data channels (DataHub source names) the blocks on one display subscribe to.
+ public HashSet<string> ChannelsFor(string display){
+  var set=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  foreach(var p in On(display)){var b=Block(p.Block);if(b==null)continue;foreach(var d in b.Manifest.Data){var s=DataHub.SourceOf(d);if(s!=null)set.Add(s);}}
+  return set;
  }
  // How often a static display must be re-rendered for its blocks: 0 = once; realtime blocks every minute.
  public int RefreshSeconds(string display){

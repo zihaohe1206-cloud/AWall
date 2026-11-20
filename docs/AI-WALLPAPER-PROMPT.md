@@ -51,6 +51,7 @@ if (window.awall) { Object.assign(P, awall.properties); awall.onProperty = (k, v
 > 2. `index.html` 是单文件，CSS 和 JS 都内联。背景必须透明（`html,body{background:transparent}`），并在 `<head>` 里加 `<meta name="color-scheme" content="normal">`。内容按窗口大小自适应，可以用 `vh` / `vw`。
 > 3. 不能联网，也不能引用任何外部文件，包括 CDN。字体用系统字体。文字加一点阴影，保证在任何壁纸上都看得清。
 > 4. 用 `setTimeout` 定时更新，按需要对齐到整秒或整分。不要用 `requestAnimationFrame` 一直重画。监听 `message` 事件：收到 `{awall:'pause'}` 时停止更新，收到 `{awall:'resume'}` 时继续。
+> 5. 需要本机数据时，在 `awall.json` 里加 `"data": ["theme"]`，页面里用 `if (window.awall) awall.on('theme', function (t) { … })` 接收。可用的频道：`theme`（当前壁纸的配色：`t.accent` 强调色、`t.back` 深色底、`t.text` 文字色，都是 `#rrggbb`；`t.dark` 表示壁纸偏暗）、`idle`（`v.idle` 是没动键鼠的秒数，`v.away` 表示用户离开了）、`time`（只在时区改变时推送，时间请自己用 `Date` 算）。没有 AWall 时 `window.awall` 不存在，页面要有默认样式。
 
 把文件夹放进 `library\wallpapers` 旁边的 `library\blocks\` 里，然后在托盘里选“桌面分区 → 添加装饰块”，或运行 `AWallCmd block.reload` 再 `AWallCmd block.add block=<id>`。内置的 `bin\blocks\clock` 可以当作示例。
 

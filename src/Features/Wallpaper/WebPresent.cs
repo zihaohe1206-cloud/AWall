@@ -12,7 +12,10 @@ namespace AWall {
 public sealed class WebPresent {
  public PresentMode Mode=PresentMode.Realtime;
  public int IntervalSeconds;
+ // Data channels the page subscribes to: <meta name="awall-data" content="theme, idle">
+ public List<string> Data=new List<string>();
  static readonly Regex Meta=new Regex("<meta\\b[^>]*\\bname\\s*=\\s*[\"']awall-present[\"'][^>]*>",RegexOptions.IgnoreCase);
+ static readonly Regex DataMeta=new Regex("<meta\\b[^>]*\\bname\\s*=\\s*[\"']awall-data[\"'][^>]*>",RegexOptions.IgnoreCase);
  static readonly Regex Content=new Regex("\\bcontent\\s*=\\s*[\"']([^\"']*)[\"']",RegexOptions.IgnoreCase);
  static readonly Dictionary<string,Tuple<DateTime,WebPresent>> cache=new Dictionary<string,Tuple<DateTime,WebPresent>>(StringComparer.OrdinalIgnoreCase);
 
@@ -30,6 +33,8 @@ public sealed class WebPresent {
  }
  public static WebPresent Parse(string html){
   var result=new WebPresent();
+  var data=DataMeta.Match(html??"");
+  if(data.Success){var c=Content.Match(data.Value);if(c.Success)foreach(var part in c.Groups[1].Value.Split(new[]{',',';'},StringSplitOptions.RemoveEmptyEntries))if(part.Trim().Length>0)result.Data.Add(part.Trim());}
   var meta=Meta.Match(html??"");if(!meta.Success)return result;
   var content=Content.Match(meta.Value);if(!content.Success)return result;
   string value=content.Groups[1].Value.Trim().ToLowerInvariant();

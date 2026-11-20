@@ -3,9 +3,9 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:transparent}
 body{display:flex;align-items:center;justify-content:center;font-family:"Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif}
-.card{width:86%;height:86%;border-radius:18px;background:rgba(18,20,26,.42);border:1px solid rgba(255,255,255,.16);
+.card{width:86%;height:86%;border-radius:18px;background:var(--card,rgba(18,20,26,.42));border:1px solid var(--line,rgba(255,255,255,.16));
  display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.4)}
-#month{font-size:min(9vh,9vw);letter-spacing:.08em;opacity:.85}
+#month{font-size:min(9vh,9vw);letter-spacing:.08em;opacity:.9;color:var(--accent,#fff)}
 #day{font-size:min(48vh,48vw);font-weight:300;line-height:1.05;font-variant-numeric:tabular-nums}
 #week{font-size:min(10vh,10vw);opacity:.9}
 </style></head>
@@ -21,4 +21,7 @@ function draw(){
 }
 window.addEventListener('message',function(e){if(!e.data||!e.data.awall)return;paused=e.data.awall==='pause';clearTimeout(timer);if(!paused)draw();});
 draw();
+// Colours follow the wallpaper (theme channel); without AWall the defaults above stay.
+function rgba(h,a){var n=parseInt(String(h).slice(1),16);return 'rgba('+(n>>16&255)+','+(n>>8&255)+','+(n&255)+','+a+')';}
+if(window.awall)awall.on('theme',function(t){var s=document.documentElement.style;s.setProperty('--card',rgba(t.back,.55));s.setProperty('--line',rgba(t.line,.7));s.setProperty('--accent',t.accent);});
 </script></body></html>

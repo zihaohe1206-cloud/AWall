@@ -58,8 +58,31 @@
 
   var api = {
     host: 'AWall', fps: FPS, paused: false, pointer: { x: 0.5, y: 0.5 }, properties: props,
-    onPointer: null, onPause: null, onResume: null, onProperty: null
+    onPointer: null, onPause: null, onResume: null, onProperty: null,
+    // Data channels (declare them with <meta name="awall-data" content="theme, idle">): awall.on('theme', fn).
+    data: {},
+    on: function (channel, fn) {
+      var key = dataKey(channel);
+      if (typeof fn !== 'function' || !key) return;
+      (dataSubs[key] = dataSubs[key] || []).push(fn);
+      var store = window.__awallDataStore || {};
+      if (Object.prototype.hasOwnProperty.call(store, key)) try { fn(store[key]); } catch (e) { report(e.message); }
+    }
   };
+  var dataSubs = {};
+  function dataKey(name) {
+    name = String(name || '').trim();
+    if (name.indexOf(':') >= 0) return name;
+    var dot = name.indexOf('.');
+    return (dot < 0 ? name : name.slice(0, dot)).toLowerCase();
+  }
+  // blocks-overlay.js receives the values from the host and raises awall:data.
+  window.addEventListener('awall:data', function (e) {
+    var d = e.detail || {}; if (!d.channel) return;
+    api.data[d.channel] = d.value;
+    var list = dataSubs[d.channel] || [];
+    for (var i = 0; i < list.length; i++) try { list[i](d.value); } catch (err) { report(err.message); }
+  });
 
   // Track whether the page listens for live parameter changes; if not, reload it.
   var propertyListeners = 0;

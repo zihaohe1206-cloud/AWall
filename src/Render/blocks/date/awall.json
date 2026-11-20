@@ -9,6 +9,6 @@
   "fps": 1,
   "size": { "width": 200, "height": 210 },
   "anchor": "top-left",
-  "data": ["time"],
+  "data": ["time", "theme"],
   "interactive": false
 }

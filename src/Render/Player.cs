@@ -30,12 +30,15 @@ public class Player : Window {
  public Action<string> Report;
  // Decoration blocks for a display (set by WallpaperService): every new player starts with them.
  public static Func<Forms.Screen,string> BlocksFor;
+ // Current data-channel values (DataHub) for the blocks and the wallpaper page of a display.
+ public static Func<Forms.Screen,Item,Dictionary<string,string>> DataFor;
  public Player(Item item,Forms.Screen monitor) {
   Monitor=monitor;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
   ShowActivated=false;Background=Brushes.Black;Width=monitor.Bounds.Width;Height=monitor.Bounds.Height;
   // A renderable staging HWND; attach only after the backend produces a frame.
   Left=-32000;Top=-32000;WindowStartupLocation=WindowStartupLocation.Manual;
   Item=item;Scene=new ScenePlayer(item,monitor.DeviceName);Content=Scene.UsesMpv?null:Scene.View;
+  if(DataFor!=null)try{Scene.SetAllData(DataFor(monitor,item));}catch{}
   if(BlocksFor!=null)try{Scene.SetBlocks(BlocksFor(monitor));}catch{}
   Scene.Report+=ForwardReport;
   SourceInitialized+=delegate {Handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(Handle).AddHook(WindowMessage);
@@ -45,7 +48,7 @@ public class Player : Window {
  }
  public bool IsClosed {get {return closed;}}
  // Hand a pre-started standby PKG player its scene (see WallpaperService.TakeStandby).
- public void Assign(Item item){if(closed)throw new ObjectDisposedException("Player");Scene.Assign(item);Item=item;}
+ public void Assign(Item item){if(closed)throw new ObjectDisposedException("Player");Scene.Assign(item);Item=item;if(DataFor!=null)try{Scene.SetAllData(DataFor(Monitor,item));}catch{}}
  void HostFailure(string message){if(closed)return;hostFailed=true;hostError=message;if(Report!=null)Report(message);}
  void ForwardReport(string message){if(!closed&&Report!=null)Report(message);}
  public void Pause(bool value){Scene.Pause(value);}
