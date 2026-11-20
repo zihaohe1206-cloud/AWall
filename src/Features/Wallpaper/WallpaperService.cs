@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -86,7 +86,7 @@ public partial class WallpaperService {
  public void StopTimers(){if(timer!=null)timer.Stop();if(pointerTimer!=null)pointerTimer.Stop();}
  // App exit: keep the saved layout for the next start, close every window.
  public void Shutdown(){
-  exiting=true;StopTimers();SystemEvents.SessionSwitch-=SessionChanged;SystemEvents.DisplaySettingsChanged-=DisplayChanged;
+  exiting=true;if(hub!=null)hub.StopAll();StopTimers();SystemEvents.SessionSwitch-=SessionChanged;SystemEvents.DisplaySettingsChanged-=DisplayChanged;
   SaveLayout();StopPlayback(false);CloseStandbys();
  }
  void ForwardPointer(){
@@ -314,7 +314,20 @@ public partial class WallpaperService {
  public void SetPauseWhenCovered(bool value){pauseWhenCovered=value;SaveLayout();}
 
  // ---- Every 2 s: pause rules, desktop health, recovery
- internal void Tick(){try{bool covered=false;IntPtr fg=Native.GetForegroundWindow();var cls=new StringBuilder(256);Native.GetClassName(fg,cls,256);Native.Rect r; if(pauseWhenCovered&&Native.GetWindowRect(fg,out r)&&!Native.IsIconic(fg)&&cls.ToString()!="Progman"&&cls.ToString()!="WorkerW")foreach(var s in Forms.Screen.AllScreens){var b=s.Bounds;if(r.Left<=b.Left&&r.Top<=b.Top&&r.Right>=b.Right&&r.Bottom>=b.Bottom)covered=true;}
+ bool ForegroundCoversDesktop(){
+  if(!pauseWhenCovered)return false;
+  IntPtr foreground=Native.GetForegroundWindow();
+  var className=new StringBuilder(256);Native.GetClassName(foreground,className,256);
+  Native.Rect rect;
+  if(!Native.GetWindowRect(foreground,out rect)||Native.IsIconic(foreground)||
+   className.ToString()=="Progman"||className.ToString()=="WorkerW")return false;
+  return Forms.Screen.AllScreens.Any(screen=>{
+   var bounds=screen.Bounds;
+   return rect.Left<=bounds.Left&&rect.Top<=bounds.Top&&rect.Right>=bounds.Right&&rect.Bottom>=bounds.Bottom;
+  });
+ }
+ internal void Tick(){Tick(ForegroundCoversDesktop());}
+ internal void Tick(bool covered){try{
   if(!transitioning&&(players.Any(p=>!Native.IsWindow(p.Handle))||(recoveryPlan!=null&&players.Count==0&&recoveryAttempts<5&&DateTime.UtcNow>=nextRecovery))){RebuildDesktop();return;}
   foreach(var p in previousPlayers.Concat(players).Where(p=>Native.IsWindow(p.Handle))){if(p.ParentHandle!=IntPtr.Zero&&!DesktopHost.IsHealthy(p.ParentHandle))p.Attach();if(p.Ready){p.Pause((transitioning&&covers.Count>0&&previousPlayers.Contains(p))||manualPause||locked||covered);}}
   foreach(var cover in covers){if(!DesktopHost.IsHealthy(cover.ParentHandle))cover.Attach();cover.Raise();}

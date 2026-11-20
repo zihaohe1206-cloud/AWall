@@ -8,11 +8,11 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
 |---|---|---|
 | 层 `DesktopLayer` | `Wallpaper`（最底层，Windows 所说的背景）、`BelowIcons`（图标下方的装饰，点击穿透到桌面）、`AboveIcons`（可交互的块，如分区、可点击的小组件） | `Features/Desktop/DesktopModel.cs` |
 | 块 | 桌面上的一个东西：时钟、分区、数据生成图……每个块是一个**内容包** | `BlockManifest` |
-| 场景 `DesktopScene` | 一整套桌面状态（每块屏的壁纸 + 放了哪些块、放在哪），用户在工作 / 游戏 / 夜间之间切换；可按时间、前台程序或命令切换 | `DesktopScene` / `PlacedBlock` |
+| 场景 `DesktopScene` | 一整套桌面状态（每块屏的壁纸 + 放了哪些块、放在哪），用户在工作 / 游戏 / 夜间之间切换；可按时间、前台程序或命令切换 | `DesktopScene` / `SceneService` |
 
 现有的 MP4 / PKG / HTML 壁纸就是 `Wallpaper` 层的实时内容；AI 生成的 HTML 壁纸已经是内容包的雏形。
 
-已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐、分区、装饰块（`belowIcons` 层，画进壁纸）、编辑桌面和数据频道的 `time` / `theme` / `idle`（见下文和第 3 节）。其余频道和场景见路线图第 6 步。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
+已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐、分区、装饰块（`belowIcons` 层，画进壁纸）、编辑桌面、本机数据频道、场景和揭开分区。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
 
 ### AboveIcons 层与图标显隐
 
@@ -145,7 +145,7 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
   - mpv 后端没有页面，不显示装饰块，状态栏会提示。
   - 块的可调参数（`awall-properties`）还没接入。
 
-### 数据频道（已实现：`time` / `theme` / `idle`）
+### 本机数据频道
 
 - **主程序**：`Features/Desktop/DataHub`，每个频道一个 `DataSource`。值变了才推，同一个 JSON 发给所有订阅者。
   - `time`：`{zone, name, offset}`。页面自己算时间，这个频道只在时区或系统时间改变时推送。
@@ -154,15 +154,26 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
     - 取色的显示器 = 有分区的显示器 + 有块或壁纸订阅了 `theme` 的显示器；
     - 图片壁纸用原图取色，不用合成了块的那张。
   - `idle`：`{idle 秒数, locked, away}`。有订阅时每秒读一次 `GetLastInputInfo`，离开满 300 秒算 `away`。
+  - `sys`（含 `sys.*` 声明）共享 CPU、GPU、内存、电池百分比、磁盘字节速率和网络上下行字节速率。不可用的计数器为 `null`。
+  - `folder:<绝对路径>` 按目录注册监听器，变化合并后推送最近修改的 24 个项目（名称、修改时间、是否目录）。块可以用 `folder:$selected` 绑定放置时选择的目录。
+  - `media` 读取 WinRT 当前媒体会话的曲名、艺人、封面、进度和播放状态。`audio` 用 WASAPI 读取默认输出端的回环样本，页面只接收 24 个频段的幅值。
+- 每个块包目录和每个 HTML 壁纸文件分别授权，文件夹按规范化绝对路径授权。授权保存在 `data-permissions.json`。撤销会更新现有块和采集需求。场景文件不携带授权。
 - **谁订阅**：块在 `awall.json` 的 `data` 里声明；HTML 壁纸用 `<meta name="awall-data" content="theme, idle">` 声明（`WebPresent` 解析）。`sys.cpu` 这样的名字归到 `sys` 频道。
 - **按需采集**：`WallpaperService.Tick`（每 2 秒）把未暂停、已就绪的实时播放器订阅的频道交给 `DataHub.SetDemand`，没人订阅的频道停止采集。壁纸暂停、被全屏窗口盖住、锁屏时，所有频道都停。
 - **怎么送进页面**：
-  - 主程序调用页面里的 `window.__awallData(频道, 值)`，`blocks-overlay.js` 记下最新值，再用 `postMessage({awallData:{channel, value}})` 发给声明了这个频道的块 iframe。块加载完成时，会补发一次已有的值。
+  - 对公开频道，主程序调用页面里的 `window.__awallData(频道, 值)`，`blocks-overlay.js` 记下最新值，再用 `postMessage({awallData:{channel, value}})` 发给声明了这个频道的块 iframe。块加载完成时，会补发一次已有的值。
+  - 受限频道只投递到匹配入口 URL 且已经授权的块框架，或单独授权的壁纸入口。块的数据不经过壁纸的事件或缓存。
   - `ScenePlayer` 保存每个频道的最新值，页面每次导航完成后先重发数据，再下发块。新建的播放器通过 `Player.DataFor` 带上当前值。
   - 块里的 `window.awall` 由同一个脚本注入：在块的 iframe 里运行时，它提供 `awall.on(频道, 回调)`、`awall.data`、`awall.paused`。订阅时已经有值的话，回调会立刻执行一次。
   - HTML 壁纸用 `web-shim.js` 里同名的 `awall.on`，值来自 `awall:data` 事件。
 - **静态屏**：图片和快照屏合成时，读一次当前值。`theme`、`time` 这类“变了才推”的频道变化时，会触发这块屏重新合成一次；`idle` 这类连续变化的频道只在下次定时刷新时更新。
 - 内置的 `date` / `calendar` 块订阅了 `theme`：卡片底色、边框和强调色跟着壁纸变。
+
+### 桌面场景
+
+`SceneService` 将桌面写入 `%LOCALAPPDATA%\AWall\scenes\<名称>.json`，保存按设备名映射的壁纸、装饰块、分区的布局与启停、暂停状态和轮播列表。轮播沿用当前场景的列表。切换前写入恢复文件，切换失败或进程中断后用它还原原桌面。场景只修改视图和配置。
+
+`scene-settings.json` 保存当前场景、时间和前台应用规则，以及待机场景和离开前的桌面。待机优先，回来时恢复之前的布局。前台程序匹配优先于时间规则，时间规则按当地时间循环，跨午夜延续前一条规则。
 
 ### 编辑桌面（`Features/Desktop/DesktopEditor`）
 
@@ -244,6 +255,11 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `fence.remove` / `fence.set` | `id=`；`set` 可改 `title` `collapsed` `x` `y` `width` `height` | 删除（文件不动）/ 修改分区 |
 | `fence.lock` | `on=on\|off` | 锁定 / 解锁布局 |
 | `fence.theme` | | 按当前壁纸重新取色（分区和 `theme` 频道） |
+| `scene.list` / `scene.save` / `scene.apply` | 保存或应用时传 `name=` | 列出状态与规则、保存当前桌面、切换场景 |
+| `scene.rule` / `scene.idle` | 见 `AWallCmd help` | 设置时间、前台应用和离开规则 |
+| `desktop.reveal` / `fence.visible` | `[hotkey=] [corner=]` / `id= on=on或off` | 揭开分区、设置快捷键或热角，以及启停一个分区 |
+| `data.permissions` / `data.revoke` | 撤销时用 `owner=`，可选 `channel=` | 列出权限、按频道或包撤销 |
+| `media.control` | `action=toggle或next或previous` | 请求当前系统媒体会话执行播放控制 |
 | `data.list` | | 列出数据频道：是否在采集、推送次数、当前值（`theme` 按显示器列出） |
 | `data.get` | `channel=<频道> [display=1..n]` | 读取一个频道的当前值 |
 | `desktop.clean` | `[on=on\|off]` | 干净桌面：隐藏 / 恢复图标和全部分区，不带参数时切换，等同双击桌面空白处 |

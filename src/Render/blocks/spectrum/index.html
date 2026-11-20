@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 18px; background: #202936ed; color: #edf1f7; font: 14px/1.5 "Segoe UI", sans-serif; border-radius: 14px; height: 100vh; overflow: hidden; }
+h1 { margin: 0 0 9px; font-size: 17px; font-weight: 600; }
+#bands { display: flex; height: 100px; gap: 3px; align-items: end; } i { flex: 1; min-height: 2px; background: var(--accent, #a5cfff); border-radius: 3px; }
+</style></head><body><h1>音频频谱</h1><div id="bands"></div>
+<script>
+awall.on('theme', function (v) {
+  document.body.style.background = v.back;
+  document.body.style.color = v.text;
+  document.body.style.setProperty('--accent', v.accent);
+});
+var bars = Array.from({length: 24}, function () {
+  return bands.appendChild(document.createElement('i'));
+});
+awall.on('audio', function (v) {
+  bars.forEach(function (bar, i) { bar.style.height = Math.max(2, 100 * v.bands[i]) + '%'; });
+});
+</script></body></html>

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -37,13 +37,13 @@ public partial class MainWindow {
    var placed=blocks.Placements.Select(p=>new Dictionary<string,object>{{"id",p.Id},{"block",p.Block},{"title",blocks.Title(p)},{"display",p.Display},{"x",p.X},{"y",p.Y},{"width",p.Width},{"height",p.Height}}).ToList();
    return CommandResult.Success("块库 "+lib.Count+" 个，已放置 "+placed.Count+" 个"+(blocks.LibraryErrors.Count>0?"；不能用："+String.Join("；",blocks.LibraryErrors):""),new Dictionary<string,object>{{"library",lib},{"placed",placed}});
   });
-  commands.Register("block.add","block.add block=<块 id> [display=1..n] [x= y=]","在桌面上放一个装饰块（画进壁纸，图标下方）",delegate(CommandArgs a){
+  commands.Register("block.add","block.add block=<块 id> [display=1..n] [x= y=] [folder=<目录>]","在桌面上放一个装饰块（画进壁纸，图标下方）",delegate(CommandArgs a){
    string id=a.Get("block");if(String.IsNullOrEmpty(id))return CommandResult.Fail("缺少参数 block，可用："+String.Join(" / ",blocks.Library.Select(b=>b.Manifest.Id)));
    string device,error;if(!TryDisplay(a.Get("display"),out device,out error))return CommandResult.Fail(error);
    int x,y;int? px=null,py=null;
    if(a.Has("x")){if(!int.TryParse(a.Get("x"),out x))return CommandResult.Fail("x 应为整数（像素）。");px=x;}
    if(a.Has("y")){if(!int.TryParse(a.Get("y"),out y))return CommandResult.Fail("y 应为整数（像素）。");py=y;}
-   var p=blocks.Add(id,device,px,py,out error);if(p==null)return CommandResult.Fail(error);
+   var p=blocks.Add(id,device,px,py,out error,a.Get("folder"));if(p==null)return CommandResult.Fail(error);
    return CommandResult.Success("已放置装饰块："+blocks.Title(p),new Dictionary<string,object>{{"id",p.Id}});
   });
   commands.Register("block.remove","block.remove id=<已放置的块>","移除一个装饰块",delegate(CommandArgs a){

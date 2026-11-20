@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections;
@@ -9,7 +9,7 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // A decoration block placed on a display (BelowIcons layer). Pixels relative to the display's top-left.
 public sealed class BlockPlacement {
- public string Id,Block,Display;
+ public string Id,Block,Display,Folder;
  public int X,Y,Width,Height;
 }
 // A block package from bin\blocks (built in) or library\blocks (user / AI made).
@@ -47,7 +47,7 @@ public sealed class BlockService {
    var list=j!=null&&j.TryGetValue("blocks",out v)?v as ArrayList:null;
    if(list!=null)foreach(var o in list){
     var d=o as Dictionary<string,object>;if(d==null)continue;
-    var p=new BlockPlacement(){Id=Str(d,"id"),Block=Str(d,"block"),Display=Str(d,"display"),X=Int(d,"x"),Y=Int(d,"y"),Width=Int(d,"width"),Height=Int(d,"height")};
+    var p=new BlockPlacement(){Folder=Str(d,"folder"),Id=Str(d,"id"),Block=Str(d,"block"),Display=Str(d,"display"),X=Int(d,"x"),Y=Int(d,"y"),Width=Int(d,"width"),Height=Int(d,"height")};
     if(String.IsNullOrEmpty(p.Id)||String.IsNullOrEmpty(p.Block)||Find(p.Id)!=null)continue;
     placements.Add(p);
    }
@@ -55,11 +55,8 @@ public sealed class BlockService {
  }
  void Save(){
   if(String.IsNullOrEmpty(StorePath))return;
-  try{
-   Directory.CreateDirectory(Path.GetDirectoryName(StorePath));
-   var list=placements.Select(p=>new Dictionary<string,object>{{"id",p.Id},{"block",p.Block},{"display",p.Display},{"x",p.X},{"y",p.Y},{"width",p.Width},{"height",p.Height}}).ToList();
-   File.WriteAllText(StorePath,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"blocks",list}}));
-  }catch{}
+  var list=placements.Select(p=>new Dictionary<string,object>{{"id",p.Id},{"block",p.Block},{"folder",p.Folder},{"display",p.Display},{"x",p.X},{"y",p.Y},{"width",p.Width},{"height",p.Height}}).ToList();
+  DesktopJson.Write(StorePath,new Dictionary<string,object>{{"version",1},{"blocks",list}});
  }
  static string Str(Dictionary<string,object> d,string k){object v;return d.TryGetValue(k,out v)&&v!=null?Convert.ToString(v):null;}
  static int Int(Dictionary<string,object> d,string k){object v;try{return d.TryGetValue(k,out v)&&v!=null?Convert.ToInt32(v):0;}catch{return 0;}}
@@ -84,7 +81,16 @@ public sealed class BlockService {
  static Forms.Screen ScreenOf(string display){return String.IsNullOrEmpty(display)?Forms.Screen.PrimaryScreen:Forms.Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==display);}
 
  // Default size from the manifest (CSS pixels, scaled to the display), placed by its anchor in the work area.
- public BlockPlacement Add(string blockId,string display,int? x,int? y,out string error){
+ public DataPermissions Permissions;
+ public Func<LibraryBlock,BlockPlacement,bool> Authorize;
+ public IEnumerable<string> AllowedChannels(LibraryBlock block,BlockPlacement placement){
+  return block.Manifest.Data.Select(d=>DataPermissions.Channel(d,placement.Folder)).Where(c=>c!=null &&
+   (!DataPermissions.Restricted(c) || (Permissions!=null && Permissions.Allows(block.Manifest.Folder,c))));
+ }
+ public void ReplacePlacements(IEnumerable<BlockPlacement> next){
+  var copy=next.ToList();placements.Clear();placements.AddRange(copy);Save();Raise(null);
+ }
+ public BlockPlacement Add(string blockId,string display,int? x,int? y,out string error,string folder=null){
   error=null;var b=Block(blockId);if(b==null){error="块库里没有："+blockId;return null;}
   var screen=ScreenOf(display)??Forms.Screen.PrimaryScreen;var s=screen.Bounds;var a=screen.WorkingArea;
   int w=(int)Math.Round((b.Manifest.Width>0?b.Manifest.Width:320)*Scale),h=(int)Math.Round((b.Manifest.Height>0?b.Manifest.Height:180)*Scale);
@@ -96,6 +102,8 @@ public sealed class BlockService {
   // Same block already there: shift down so the copies do not stack exactly.
   int offset=On(screen.DeviceName).Count(q=>q.Block==b.Manifest.Id)*(int)Math.Round(24*Scale);
   var p=new BlockPlacement(){Id=NewId(),Block=b.Manifest.Id,Display=screen.DeviceName,X=x??px,Y=y??(anchor.StartsWith("bottom")?py-offset:py+offset),Width=w,Height=h};
+  p.Folder=folder;
+  if(Authorize!=null&&!Authorize(b,p)){error="已取消放置装饰块。";return null;}
   Clamp(p);placements.Add(p);Save();Raise(p.Display);return p;
  }
  public bool Remove(string id){var p=Find(id);if(p==null)return false;placements.Remove(p);Save();Raise(p.Display);return true;}
@@ -118,13 +126,13 @@ public sealed class BlockService {
  public string JsonFor(string display){
   var list=new List<object>();
   foreach(var p in On(display)){var b=Block(p.Block);if(b==null)continue;
-   list.Add(new Dictionary<string,object>{{"key",p.Id},{"src",b.Url},{"kind",b.Manifest.Kind},{"x",p.X},{"y",p.Y},{"w",p.Width},{"h",p.Height},{"data",b.Manifest.Data}});}
+   list.Add(new Dictionary<string,object>{{"key",p.Id},{"src",b.Url+"#"+Uri.EscapeDataString(p.Id)},{"kind",b.Manifest.Kind},{"x",p.X},{"y",p.Y},{"w",p.Width},{"h",p.Height},{"data",AllowedChannels(b,p).ToArray()}});}
   return new JavaScriptSerializer().Serialize(list);
  }
  // Data channels (DataHub source names) the blocks on one display subscribe to.
  public HashSet<string> ChannelsFor(string display){
   var set=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-  foreach(var p in On(display)){var b=Block(p.Block);if(b==null)continue;foreach(var d in b.Manifest.Data){var s=DataHub.SourceOf(d);if(s!=null)set.Add(s);}}
+  foreach(var p in On(display)){var b=Block(p.Block);if(b==null)continue;foreach(var d in AllowedChannels(b,p)){var s=DataHub.SourceOf(d);if(s!=null)set.Add(s);}}
   return set;
  }
  // How often a static display must be re-rendered for its blocks: 0 = once; realtime blocks every minute.

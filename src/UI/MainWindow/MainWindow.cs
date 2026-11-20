@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -105,6 +105,7 @@ public partial class MainWindow : Window {
   rotationSwitch.IsChecked=wallpaper.RotationOn; rotationSwitch.Click+=delegate{wallpaper.SetRotation(rotationSwitch.IsChecked==true);};
   var options=new WrapPanel(); settings.Children.Add(options);
   rotationIntervalButton=SmallButton(options,"\uE916",wallpaper.CycleRotationInterval); rotationOrderButton=SmallButton(options,"\uE8B1",wallpaper.ToggleRotationOrder); videoBackendButton=SmallButton(options,"\uE714",CycleVideoBackend);
+  SetButtonText(SmallButton(options,"\uE765",ConfigureReveal),"揭开快捷键");
   settingsHint=Fg(new TextBlock(){TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,2,0,0)},"Faint"); settings.Children.Add(settingsHint);
   BuildTargets(); UpdateSettingsUi();
   // Status line.
@@ -252,6 +253,6 @@ public partial class MainWindow : Window {
   if(tray!=null)tray.Text=Shorten("AWall · "+text,63);
  }
  void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();System.IO.File.AppendAllText(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}
- void Exit(){exiting=true;fences.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
+ void Exit(){exiting=true;if(scenes!=null)scenes.Stop();if(reveal!=null)reveal.Dispose();fences.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
 }
 }

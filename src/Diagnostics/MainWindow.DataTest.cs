@@ -120,6 +120,7 @@ public partial class MainWindow {
    // ---- Built-in blocks subscribe to theme.
    var date=blk.Block("date");var cal=blk.Block("calendar");
    step("built-in.theme",date!=null&&cal!=null&&date.Manifest.Data.Contains("theme")&&cal.Manifest.Data.Contains("theme"),null);
+   await VerifySceneData(dir,blockDir,blk,h,step);
   }catch(Exception e){ok=false;result["error"]=e.ToString();}
   finally{
    foreach(var p in opened){try{wallpaper.Players.Remove(p);p.Close();}catch{}}

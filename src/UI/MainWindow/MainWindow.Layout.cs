@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -20,7 +20,7 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // Saved-layout glue: the file is written and restored by WallpaperService.Layout.
 public partial class MainWindow {
- async void RestoreLayout(){try{await wallpaper.RestoreLayoutAsync();}catch(Exception e){SetStatus("恢复上次壁纸失败："+e.Message);}}
- async void RestoreAfterLogin(){try{await wallpaper.RestoreAfterLoginAsync();}catch(Exception e){SetStatus("恢复上次壁纸失败："+e.Message);}}
+ async void RestoreLayout(){try{await wallpaper.RestoreLayoutAsync();}catch(Exception e){SetStatus("恢复上次壁纸失败："+e.Message);}finally{if(!exiting&&scenes!=null)scenes.Start();}}
+ async void RestoreAfterLogin(){try{await wallpaper.RestoreAfterLoginAsync();}catch(Exception e){SetStatus("恢复上次壁纸失败："+e.Message);}finally{if(!exiting&&scenes!=null)scenes.Start();}}
 }
 }

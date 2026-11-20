@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -29,6 +29,21 @@ public partial class WallpaperService {
   var item=items.FirstOrDefault(x=>String.Equals(x.File,file,StringComparison.OrdinalIgnoreCase)&&x.Type==type);
   if(item==null){item=new Item(){Title=title,Type=type,File=file,Preview=preview};items.Add(item);var handler=LibraryChanged;if(handler!=null)handler();}
   return item;
+ }
+ internal async Task ApplySceneWallpapers(List<SavedScreen> screens){
+  if(screens.Count==0){Stop();return;}
+  var plan=new Dictionary<string,Item>(StringComparer.OrdinalIgnoreCase);
+  foreach(var entry in screens){
+   var item=FindSaved(entry.Title,entry.Type,entry.File,entry.Preview);
+   if(item==null)throw new IOException("场景壁纸不可用："+entry.File);
+   plan.Add(entry.Device,item);
+  }
+  var primary=PrimaryItem(plan);
+  foreach(var screen in Forms.Screen.AllScreens)if(!plan.ContainsKey(screen.DeviceName))plan[screen.DeviceName]=primary;
+  await ApplyPlanAsync(true,plan);
+  await WaitForTransition();
+  if(!Forms.Screen.AllScreens.All(s=>layout.ContainsKey(s.DeviceName)&&SameItem(layout[s.DeviceName],plan[s.DeviceName])))
+   throw new IOException("场景壁纸未能完成切换。");
  }
  // Restores the layout of the last session (no-op when none was saved).
  public async Task RestoreLayoutAsync(){

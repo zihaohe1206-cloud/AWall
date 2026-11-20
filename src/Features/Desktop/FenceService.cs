@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -79,6 +79,11 @@ public sealed class FenceService {
   Store=FenceStore.Load(storePath);
   Rewatch();Refresh();health.Start();UpdateHook();
  }
+ public void ReplaceLayout(IEnumerable<FenceConfig> configs,bool unlocked,bool clean){
+  foreach(var view in views.Values.ToList())view.Close();
+  views.Clear();Store.Fences=configs.ToList();Store.Unlocked=unlocked;
+  Rewatch();Refresh();SetClean(clean);Store.Save();
+ }
  public void Stop(){
   if(!started)return;stopping=true;health.Stop();refreshTimer.Stop();UpdateHook();
   if(Clean){Clean=false;if(cleanHidIcons)DesktopIcons.Restore();cleanHidIcons=false;}
@@ -92,7 +97,7 @@ public sealed class FenceService {
  void Rewatch(){
   foreach(var w in watchers)w.Dispose();watchers.Clear();
   var dirs=new List<string>{ShellItems.UserDesktop,ShellItems.PublicDesktop};
-  dirs.AddRange(Store.Fences.Where(x=>x.Kind=="folder"&&!String.IsNullOrEmpty(x.Folder)).Select(x=>x.Folder));
+  dirs.AddRange(Store.Fences.Where(x=>x.Enabled&&x.Kind=="folder"&&!String.IsNullOrEmpty(x.Folder)).Select(x=>x.Folder));
   foreach(var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase)){
    if(!Directory.Exists(dir))continue;
    try{
@@ -131,11 +136,11 @@ public sealed class FenceService {
   bool want=Store.Takeover;
   if(want&&Store.Other==null){var o=NewFence("other","其他",null);o.Collapsed=false;Store.Fences.Add(o);Save();}
   if(want&&!takeoverApplied){if(DesktopIcons.SetVisible(false))takeoverApplied=true;}
-  else if(!want&&takeoverApplied){DesktopIcons.Restore();takeoverApplied=false;}
+  else if(!want&&takeoverApplied){if(Clean)cleanHidIcons=true;else DesktopIcons.Restore();takeoverApplied=false;}
  }
  // One view per fence that should be on screen.
  void Reconcile(){
-  var wanted=Store.Fences.Where(x=>x.Kind!="other"||Store.Takeover).Select(x=>x.Id).ToList();
+  var wanted=Store.Fences.Where(x=>x.Enabled&&(x.Kind!="other"||Store.Takeover)).Select(x=>x.Id).ToList();
   foreach(var id in views.Keys.ToList())if(!wanted.Contains(id,StringComparer.OrdinalIgnoreCase)){views[id].Close();views.Remove(id);}
   foreach(var f in Store.Fences)if(wanted.Contains(f.Id,StringComparer.OrdinalIgnoreCase)){
    FenceView v;if(!views.TryGetValue(f.Id,out v)){v=new FenceView(this,f);views[f.Id]=v;}
@@ -145,7 +150,7 @@ public sealed class FenceService {
  void Place(FenceView v){
   var b=Bounds(v.Config);
   if(b.IsEmpty||Clean){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}// display not connected, or clean desktop
-  try{if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();v.Mount(b);}catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
+  try{if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();if(!v.Window.Revealed)v.Mount(b);}catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
  }
 
  // ---- Geometry: config stores pixels relative to its display.
@@ -199,6 +204,11 @@ public sealed class FenceService {
   Store.Fences.Remove(f);
   if(!Store.Takeover&&Store.Other!=null)Store.Fences.Remove(Store.Other);// "其他" only exists during takeover
   Save();if(f.Kind=="folder")Rewatch();Refresh();Say("已删除分区："+f.Title+"（文件没有变动）");return true;
+ }
+ public bool SetEnabled(string id,bool enabled){
+  var fence=Store.Find(id);
+  if(fence==null||fence.Kind=="other")return false;
+  fence.Enabled=enabled;Save();Rewatch();Refresh();return true;
  }
  public void SetUnlocked(bool on){Store.Unlocked=on;Save();foreach(var v in views.Values)v.Refresh();Say(on?"分区布局已解锁：拖动标题栏移动，拖右下角改大小。":"分区布局已锁定。");Raise();}
  public void SetTitle(FenceView v,string title){v.Config.Title=title;Save();v.Refresh();Raise();}

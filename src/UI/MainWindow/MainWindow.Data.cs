@@ -12,6 +12,10 @@ public partial class MainWindow {
  readonly DataHub hub=new DataHub();
  ThemeSource themeSource;
  void StartData(){
+  permissions=new DataPermissions(Path.Combine(data,"data-permissions.json"));
+  blocks.Permissions=permissions;blocks.Authorize=AuthorizeBlock;
+  wallpaper.Permissions=permissions;
+  hub.Register(new SystemStatusSource());hub.Register(new AudioSource());hub.Register(mediaSource);
   themeSource=new ThemeSource();
   hub.Register(new TimeSource());hub.Register(new IdleSource());hub.Register(themeSource);
   hub.Status+=SetStatus;
@@ -44,12 +48,13 @@ public partial class MainWindow {
  }
  static string DisplayNumber(string device){var list=WallpaperService.OrderedScreens();for(int i=0;i<list.Length;i++)if(list[i].DeviceName==device)return (i+1).ToString();return device;}
  void RegisterDataCommands(){
+  RegisterPermissionCommands();RegisterSceneCommands();
   commands.Register("data.list","data.list","列出数据频道：是否在采集、推送次数、当前值",delegate(CommandArgs a){
    var list=new List<object>();
    foreach(var s in hub.Sources.OrderBy(x=>x.Name)){
     object value;
     if(s.PerDisplay){var per=new Dictionary<string,object>();foreach(var screen in WallpaperService.OrderedScreens())per[DisplayNumber(screen.DeviceName)]=s.Read(screen.DeviceName);value=per;}
-    else value=s.Read(null);
+    else value=DataPermissions.Restricted(s.Name)&&!hub.IsActive(s.Name)?null:s.Read(null);
     list.Add(new Dictionary<string,object>{{"channel",s.Name},{"active",hub.IsActive(s.Name)},{"perDisplay",s.PerDisplay},{"publishes",hub.PublishCount(s.Name)},{"value",value}});
    }
    var active=hub.Active.ToList();
@@ -59,6 +64,7 @@ public partial class MainWindow {
    var s=hub.Source(a.Get("channel"));if(s==null)return CommandResult.Fail("没有这个频道："+a.Get("channel")+"，可用："+String.Join(" / ",hub.Sources.Select(x=>x.Name)));
    string device,error;if(!TryDisplay(a.Get("display"),out device,out error))return CommandResult.Fail(error);
    if(s.PerDisplay&&device==null)device=Forms.Screen.PrimaryScreen.DeviceName;
+   if(DataPermissions.Restricted(s.Name)&&!hub.IsActive(s.Name))return CommandResult.Fail("该频道没有正在采集的已授权订阅者。");
    object value=s.Read(s.PerDisplay?device:null);
    return CommandResult.Success(s.Name+"："+hub.Serialize(value),value);
   });

@@ -65,7 +65,7 @@
       var key = dataKey(channel);
       if (typeof fn !== 'function' || !key) return;
       (dataSubs[key] = dataSubs[key] || []).push(fn);
-      var store = window.__awallDataStore || {};
+      var store = Object.prototype.hasOwnProperty.call(api.data, key) ? api.data : window.__awallDataStore || {};
       if (Object.prototype.hasOwnProperty.call(store, key)) try { fn(store[key]); } catch (e) { report(e.message); }
     }
   };

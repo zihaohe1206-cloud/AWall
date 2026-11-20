@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 18px; background: #202936ed; color: #edf1f7; font: 14px/1.5 "Segoe UI", sans-serif; border-radius: 14px; height: 100vh; overflow: hidden; }
+h1 { margin: 0 0 9px; font-size: 17px; font-weight: 600; }
+ol { margin: 0; padding: 0; list-style: none; } li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style></head><body><h1>最近文件</h1><ol id="files"></ol>
+<script>
+awall.on('theme', function (v) {
+  document.body.style.background = v.back;
+  document.body.style.color = v.text;
+  document.body.style.setProperty('--accent', v.accent);
+});
+awall.on('folder:$selected', function (v) {
+  files.replaceChildren();
+  v.entries.slice(0, 5).forEach(function (file) {
+    var entry = document.createElement('li');
+    entry.textContent = file.name;
+    files.appendChild(entry);
+  });
+  if (!files.children.length) files.textContent = v.unavailable ? '文件夹不可用' : '文件夹为空';
+});
+</script></body></html>

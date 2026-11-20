@@ -1,0 +1,20 @@
+{
+  "id": "now-playing",
+  "name": "正在播放",
+  "version": "1.0",
+  "kind": "web",
+  "entry": "index.html",
+  "layer": "belowIcons",
+  "present": "realtime",
+  "fps": 1,
+  "size": {
+    "width": 280,
+    "height": 186
+  },
+  "anchor": "top-right",
+  "data": [
+    "media",
+    "theme"
+  ],
+  "interactive": false
+}

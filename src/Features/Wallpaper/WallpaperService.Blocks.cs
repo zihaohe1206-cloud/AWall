@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -24,20 +24,21 @@ public partial class WallpaperService {
   }
  }
  bool HasBlocks(string device){return blocks!=null&&blocks.On(device).Count>0;}
- void PushBlocks(string device){
+ void PushBlocks(string device,bool updateData=false){
   foreach(var p in players.Concat(previousPlayers).Concat(standbys.Values).ToList()){
    if(p.IsClosed||p.Monitor==null||(device!=null&&p.Monitor.DeviceName!=device))continue;
+   if(updateData && hub!=null)p.Scene.SetAllData(hub.LiveSnapshot(p.Monitor.DeviceName,ChannelsFor(p)));
    p.Scene.SetBlocks(blocks==null?"[]":blocks.JsonFor(p.Monitor.DeviceName));
   }
  }
  void BlocksPreviewed(string device){dispatcher.BeginInvoke(new Action(delegate{PushBlocks(device);}));}
  void BlocksChanged(string device){
   dispatcher.BeginInvoke(new Action(delegate{
-   PushBlocks(device);
+   PushBlocks(device,true);
    foreach(var pair in statics.ToArray()){
     if(device!=null&&pair.Key!=device)continue;
     var s=pair.Value;s.IntervalSeconds=RefreshSecondsFor(s.Item,pair.Key);
-    if(s.Busy)s.Next=DateTime.UtcNow;else RefreshStatic(pair.Key,s);
+    InvalidateStatic(pair.Key,s);
    }
    if(players.Any(p=>p.Monitor!=null&&(device==null||p.Monitor.DeviceName==device)&&HasBlocks(p.Monitor.DeviceName)&&!p.Scene.SupportsBlocks))
     Say("mpv 播放器没有网页，不能显示装饰块；切回内置 MP4 播放器即可显示。");

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections;
@@ -108,16 +108,14 @@ public static class PresentPolicy {
  }
 }
 
-// A whole desktop state the user switches between (work / game / night). Saved as scenes\<name>.json later.
 public sealed class DesktopScene {
+ public int Version=1;
  public string Name;
- // Display (numbered left to right, "all" for every display) -> wallpaper file or block id.
- public Dictionary<string,string> Wallpapers=new Dictionary<string,string>();
- public List<PlacedBlock> Blocks=new List<PlacedBlock>();
-}
-public sealed class PlacedBlock {
- public string Block,Display;
- public int X,Y,Width,Height;
- public Dictionary<string,object> Settings=new Dictionary<string,object>();
+ public Dictionary<string,string> SystemWallpapers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+ public List<SavedScreen> Wallpapers=new List<SavedScreen>();
+ public List<BlockPlacement> Blocks=new List<BlockPlacement>();
+ public List<FenceConfig> Fences=new List<FenceConfig>();
+ public List<string> Rotation=new List<string>();
+ public bool Clean,Unlocked,Paused;
 }
 }

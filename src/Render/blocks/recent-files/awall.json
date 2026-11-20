@@ -1,0 +1,20 @@
+{
+  "id": "recent-files",
+  "name": "最近文件",
+  "version": "1.0",
+  "kind": "web",
+  "entry": "index.html",
+  "layer": "belowIcons",
+  "present": "realtime",
+  "fps": 1,
+  "size": {
+    "width": 280,
+    "height": 186
+  },
+  "anchor": "top-right",
+  "data": [
+    "folder:$selected",
+    "theme"
+  ],
+  "interactive": false
+}

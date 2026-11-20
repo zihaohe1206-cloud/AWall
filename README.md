@@ -65,13 +65,28 @@ AWall 是 Windows 动态桌面壁纸工具，支持 MP4、Wallpaper Engine 的 P
   - 动态壁纸（视频、PKG、网页）：装饰块叠在壁纸页面上，不另开窗口，也不多开浏览器进程。
   - 图片壁纸和网页快照：装饰块合成进交给 Windows 的那张图。块里有会变的内容（比如时钟）时，每分钟重新合成一次，时间对齐到整分。
   - 用 mpv 播放器放视频时，没有网页可画，装饰块不显示。
-  - 日期卡和月历的底色、强调色取自当前壁纸，换壁纸后跟着变。块和网页壁纸都可以订阅本机数据（目前有壁纸配色、空闲时间、时区），用 `AWallCmd data.list` 查看。
+  - 日期卡和月历的底色、强调色取自当前壁纸，换壁纸后跟着变。块和网页壁纸都可以订阅本机数据（壁纸配色、空闲时间、时区，以及需授权的系统状态、文件夹、媒体和频谱），用 `AWallCmd data.list` 查看。
   - 内置块在 `bin\blocks`。自己做或让 AI 生成的块放进 `library\blocks\<名字>\`，格式见 [AI 网页壁纸生成指南](docs/AI-WALLPAPER-PROMPT.md#桌面装饰块)。
 - **编辑桌面**：从托盘“编辑桌面”进入，或者在桌面右键菜单里选“编辑桌面（AWall）”（Windows 11 在“显示更多选项”里）。
   - 进入后会最小化所有窗口，每块屏铺一层带网格的编辑层。分区和装饰块都显示成可以拖动的框，右下角可以改大小，位置会对齐网格。
   - 顶部工具栏可以添加装饰块、新建分区、删除所选。Esc、Enter 或点“完成”退出，窗口会恢复。
   - 有全屏程序（游戏、演示、全屏视频）在运行时，不会进入编辑模式。
   - 不想在桌面右键菜单里看到这一项，可以在托盘“桌面分区”里取消勾选，或运行 `desktop.explorer-menu on=off`。
+
+### 数据块与桌面场景
+
+托盘“桌面分区 → 添加装饰块”可放置系统状态、最近文件、正在播放和音频频谱。首次放置会列出所需权限；最近文件支持选择目录。托盘“数据授权”可以撤销单个目录、频道或该块的全部授权。
+
+在托盘“桌面场景”保存当前桌面，再从同一菜单切换。场景保存各屏壁纸、装饰块、分区和轮播列表。命令行也能设置自动切换，例如已有“工作”“夜间”两个场景时：
+
+```powershell
+.\bin\AWallCmd.exe scene.rule name=工作 time=09:00 process=Code
+.\bin\AWallCmd.exe scene.rule name=夜间 time=20:00
+.\bin\AWallCmd.exe scene.idle name=夜间 minutes=10
+.\bin\AWallCmd.exe scene.list
+```
+
+前台程序规则优先于时间规则，待机结束会恢复离开前的桌面。按 `Ctrl+Alt+Space` 临时揭开可见分区，按 Esc、再按快捷键或点击背景收回。主窗口的“揭开快捷键”可以改键，也可开启屏幕左上角触发。
 
 ### 命令行控制
 
@@ -95,7 +110,7 @@ AWall 运行时，可以用 `bin/AWallCmd.exe` 从终端、脚本或 agent 执�
 - **图片**（jpg / jpeg / png / bmp）直接设为 Windows 系统壁纸，AWall 不参与渲染，也不占资源。导入时复制到 `library/wallpapers/image/`。
 - **只需几分钟变一次的网页**（数据图、日历之类）在 `<head>` 里加 `<meta name="awall-present" content="interval=300">`：AWall 每 300 秒（最少 60 秒）在后台渲染一张图，设为系统壁纸后立即释放渲染器。`content="static"` 表示只渲染一次。
 - 每块显示器各自选择呈现方式，可以一块屏播视频、另一块屏用图片。
-- 当前仅支持静态锁屏快照。`application` 类壁纸、系统音频频谱、Now Playing 和鼠标点击尚未接入。全屏自动暂停当前按全局处理。
+- 当前仅支持静态锁屏快照。`application` 类壁纸和鼠标点击尚未接入。全屏自动暂停当前按全局处理。
 
 素材、缓存和共享资源留在本机，`library/` 已被 Git 忽略。请使用自己信任的素材。
 
@@ -120,7 +135,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `.\bin\AWall.exe --test-transitions` | 使用素材库中的 MP4 和 PKG 验证切换、失败回滚和布局恢复，各需至少一项 | `transition-test.json` |
 | `.\bin\AWall.exe --test-fences` | 分区：规则归类、存盘、文件夹分区的显示 / 监听 / 重命名、系统菜单、收起、窗口丢失后重新挂载、桌面接管。会读取桌面（不修改），并短暂隐藏桌面图标 | `fence-test.json` |
 | `.\bin\AWall.exe --test-blocks` | 装饰块：块库、放置与存盘、在网页 / 视频 / PKG 壁纸页面上绘制、移动和移除、图片合成；编辑模式的编辑层与拖动；资源管理器右键菜单的注册和移除（测完恢复原样）。会短暂显示编辑层 | `block-test.json` |
-| `.\bin\AWall.exe --test-data` | 数据频道：按需启停与去重，`time` / `idle` / `theme` 的读取，送进块和 HTML 壁纸（截图取色）、推送变化、重新加载后补发、图片合成，桌面隐藏时停止采集并对比 CPU。会在 `library\blocks` 里临时建一个测试块，测完删除 | `data-test.json` |
+| `.\bin\AWall.exe --test-data` | 数据频道：按需启停与去重，`time` / `idle` / `theme` 的读取，送进块和 HTML 壁纸（截图取色）、推送变化、重新加载后补发、图片合成，受限块与壁纸授权隔离、文件夹变化、系统媒体和频谱、遮挡与手动暂停的 CPU 对比，以及场景切换、待机恢复和回滚。会在 `library\blocks` 里临时建一个测试块，测完删除 | `data-test.json` |
 | `.\bin\AWall.exe --test-desktop` | 桌面块的挂载、揭开、透明背景实验，以及图标显隐和异常退出恢复。会短暂隐藏桌面图标；没有全屏程序时会切换两次“显示桌面” | `desktop-test.json` |
 
 `--test-library` 支持 `--perf-seconds=N` 调整每项采样时间。测试 mpv 时可以加 `--video-backend=mpv`，并运行包含 mpv 的构建。首帧和截图可用于定位播放问题，特效还原程度需要对照原场景检查。

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -73,6 +73,7 @@ public partial class MainWindow {
   string key=a.Get("file");if(String.IsNullOrEmpty(key))return CommandResult.Fail("缺少参数 file。");
   var item=FindItem(key);if(item==null)return CommandResult.Fail("素材库里没有："+key);
   string device,error;if(!TryDisplay(a.Get("display"),out device,out error))return CommandResult.Fail(error);
+  if(!AuthorizeWeb(item))return CommandResult.Fail("已取消应用壁纸。");
   ApplyItem(item,device);return CommandResult.Success("正在加载："+item.Title);
  }
  async void ApplyItem(Item item,string device){try{await wallpaper.ApplyChosenAsync(item,device);}catch(Exception e){SetStatus(e.Message);}}
@@ -97,6 +98,7 @@ public partial class MainWindow {
   string device,error;if(!TryDisplay(a.Get("display"),out device,out error))return CommandResult.Fail(error);
   string full=Path.GetFullPath(file);
   var item=items.FirstOrDefault(x=>x.Type=="image"&&String.Equals(x.File,full,StringComparison.OrdinalIgnoreCase))??new Item(){Title=Path.GetFileNameWithoutExtension(full),Type="image",File=full,Preview=full};
+  if(!AuthorizeWeb(item))return CommandResult.Fail("已取消应用壁纸。");
   ApplyItem(item,device);
   return CommandResult.Success("正在设为系统壁纸："+item.Title);
  }

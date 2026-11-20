@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -14,7 +14,7 @@ namespace AWall {
 //                                  renderer; "interval=N" repeats every N s (>= 60), "static" renders once
 // Every display picks its own route, so one display can play a video while another shows an image.
 public partial class WallpaperService {
- sealed class StaticDisplay {public Item Item;public string Image;public int IntervalSeconds;public DateTime Next=DateTime.MaxValue;public bool Busy;}
+ sealed class StaticDisplay {public Item Item;public string Image;public int IntervalSeconds;public DateTime Next=DateTime.MaxValue;public bool Busy,Dirty;}
  // Displays Windows draws for us, keyed by Screen.DeviceName. They never have a player.
  readonly Dictionary<string,StaticDisplay> statics=new Dictionary<string,StaticDisplay>();
 
@@ -62,6 +62,16 @@ public partial class WallpaperService {
    while(!p.Ready&&!p.Failed){if(clock.Elapsed.TotalSeconds>30)throw new TimeoutException("网页快照超时："+item.Title);await Task.Delay(50);}
    if(p.Failed)throw new Exception("网页快照失败："+p.LastError);
    await Task.Delay(1000);
+   if(hub!=null && !manualPause && !locked && !coveredNow){
+    foreach(var channel in ChannelsFor(screen.DeviceName,item).Where(DataPermissions.Restricted)){
+     hub.EnsureFolder(channel);
+     var source=hub.Source(channel);
+     if(source!=null){
+      var value=await source.ReadOnce(null);
+      if(ChannelsFor(screen.DeviceName,item).Contains(channel))await p.Scene.SetDataAsync(channel,hub.Serialize(value));
+     }
+    }
+   }
    await p.Scene.BlocksReady(4000);
    if(p.IsClosed||p.Failed)throw new Exception("网页快照失败："+p.LastError);
    await p.Scene.SnapshotPng(path);
@@ -92,15 +102,19 @@ public partial class WallpaperService {
  void StaticTick(){
   if(statics.Count==0||transitioning||swapping||exiting||manualPause||locked||coveredNow)return;
   var now=DateTime.UtcNow;
-  foreach(var pair in statics.ToArray()){var s=pair.Value;if(!s.Busy&&s.IntervalSeconds>0&&now>=s.Next)RefreshStatic(pair.Key,s);}
+  foreach(var pair in statics.ToArray()){var s=pair.Value;if(!s.Busy&&(s.Dirty||(s.IntervalSeconds>0&&now>=s.Next)))RefreshStatic(pair.Key,s);}
+ }
+ void InvalidateStatic(string device,StaticDisplay state){
+  state.Dirty=true;
+  if(!state.Busy&&!manualPause&&!locked&&!coveredNow&&!transitioning&&!swapping&&!exiting)RefreshStatic(device,state);
  }
  async void RefreshStatic(string device,StaticDisplay s){
   var screen=Forms.Screen.AllScreens.FirstOrDefault(x=>x.DeviceName==device);if(screen==null)return;
-  s.Busy=true;
+  s.Busy=true;s.Dirty=false;
   try{
    string image=await PrepareStatic(s.Item,screen);
    StaticDisplay current;
-   if(exiting||!statics.TryGetValue(device,out current)||current!=s){if(IsSnapshotFile(image))try{File.Delete(image);}catch{}return;}
+   if(exiting||s.Dirty||!statics.TryGetValue(device,out current)||current!=s){if(IsSnapshotFile(image))try{File.Delete(image);}catch{}return;}
    SystemWallpaper.Set(image,screen);s.Image=image;CleanSnapshots(device,image);
   }catch(Exception e){TransitionLog("snapshot-refresh-failed "+e.Message);Say("网页快照刷新失败："+e.Message);}
   finally{s.Busy=false;s.Next=NextRefresh(s,device);}

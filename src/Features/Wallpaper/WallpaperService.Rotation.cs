@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -11,11 +11,16 @@ public partial class WallpaperService {
  public static readonly int[] RotationChoices={5,15,30,60,180};
  public static string RotationLabel(int minutes){return minutes%60==0?(minutes/60)+" 小时":minutes+" 分钟";}
  bool rotationOn,rotationRandom; int rotationMinutes=15; DateTime nextRotation=DateTime.MaxValue; List<string> rotationList=new List<string>(); readonly Random random=new Random();
+ internal List<string> CaptureRotation(){return new List<string>(rotationList);}
+ internal void RestoreRotation(IEnumerable<string> files){
+  var next=files.ToList();DesktopJson.Write(RotationPath,next);
+  rotationList=next;ResetRotationClock();RaiseRotationChanged();
+ }
  public bool RotationOn {get {return rotationOn;}}
  public bool RotationRandom {get {return rotationRandom;}}
  public int RotationMinutes {get {return rotationMinutes;}}
  public int RotationListCount {get {return rotationList.Count;}}
- string RotationPath {get {return Path.Combine(data,"rotation.json");}}
+ string RotationPath {get {return Path.Combine(data,TestMode?"rotation-test.json":"rotation.json");}}
  void RaiseRotationChanged(){var handler=RotationChanged;if(handler!=null)handler();}
  void SaveSetting(string key,string value){try{AppSettings.Set(key,value);}catch(Exception e){TransitionLog("save-setting-failed: "+e.Message);}}
 
@@ -56,7 +61,7 @@ public partial class WallpaperService {
  void RotationTick(){
   if(!rotationOn||TestMode||exiting||DateTime.UtcNow<nextRotation)return;
   // Wait while the wallpaper cannot be seen; switch as soon as it can.
-  if(transitioning||swapping||layout.Count==0||players.Count==0||manualPause||locked||coveredNow)return;
+  if(transitioning||swapping||layout.Count==0||manualPause||locked||coveredNow)return;
   RotateNow(false);
  }
  // Uniform desktop: every display moves to the same next item. Mixed displays: each advances on its own.

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -18,14 +18,18 @@ public partial class MainWindow {
   fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleTheme();};
   try{fences.Start(Path.Combine(AppPaths.Data,"fences.json"));}catch(Exception e){SetStatus("桌面分区启动失败："+e.Message);}
   StartBlocks();
-  StartData();
+  StartData();StartScenes();
  }
  void RegisterFenceCommands(){
+  commands.Register("fence.visible","fence.visible id=<分区> on=on|off","在当前桌面启用或隐藏分区，保留其配置",delegate(CommandArgs a){
+   if(!a.IsFlag("on")||!fences.SetEnabled(a.Get("id"),a.Flag("on",true)))return CommandResult.Fail("请指定普通分区和 on=on|off。");
+   return CommandResult.Success("已更新分区显示状态。");
+  });
   commands.Register("fence.list","fence.list","列出桌面分区",delegate(CommandArgs a){
    if(fences.Store==null)return CommandResult.Fail("桌面分区尚未启动。");
    var list=fences.Store.Fences.Select(f=>{var v=fences.View(f.Id);return new Dictionary<string,object>{
     {"id",f.Id},{"kind",f.Kind},{"title",f.Title},{"display",f.Display},{"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},
-    {"collapsed",f.Collapsed},{"shown",v!=null},{"count",v==null?0:v.Entries.Count},{"rule",f.Kind=="rule"?f.Rule.Describe():null},{"folder",f.Folder}};}).ToList();
+    {"enabled",f.Enabled},{"collapsed",f.Collapsed},{"shown",v!=null},{"count",v==null?0:v.Entries.Count},{"rule",f.Kind=="rule"?f.Rule.Describe():null},{"folder",f.Folder}};}).ToList();
    return CommandResult.Success(list.Count+" 个分区"+(fences.Store.Takeover?"（已接管桌面图标）":"")+(fences.Store.Unlocked?"，布局已解锁":""),list);
   });
   commands.Register("fence.add","fence.add kind=rule preset=images|documents|media|archives|shortcuts|folders|today | kind=rule title=<名称> [ext=.png,.jpg] [keywords=a,b] [days=N] | kind=free title=<名称> | kind=folder folder=<路径> [title=] [display=1..n]","新建桌面分区（规则 / 自由分区会接管桌面图标，文件不移动）",CmdFenceAdd);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections;
@@ -52,6 +52,7 @@ public sealed class FenceRule {
 public sealed class FenceConfig {
  public string Id,Kind,Title,Display,Folder;
  public int X,Y,Width,Height; // pixels relative to the display's top-left corner; Height is the expanded height
+ public bool Enabled=true;
  public bool Collapsed;
  public FenceRule Rule=new FenceRule();
  public List<string> Items=new List<string>(); // free fence: desktop paths, in display order
@@ -66,7 +67,7 @@ public sealed class FenceStore {
  public string Path;
  public FenceConfig Find(string id){return Fences.FirstOrDefault(x=>String.Equals(x.Id,id,StringComparison.OrdinalIgnoreCase));}
  public FenceConfig Other {get {return Fences.FirstOrDefault(x=>x.Kind=="other");}}
- public bool Takeover {get {return Fences.Any(x=>x.TakesDesktop);}}
+ public bool Takeover {get {return Fences.Any(x=>x.Enabled&&x.TakesDesktop);}}
  public string NewId(){int n=1;while(Find("f"+n)!=null)n++;return "f"+n;}
 
  public static FenceStore Load(string path){
@@ -85,6 +86,7 @@ public sealed class FenceStore {
      X=Int(d,"x"),Y=Int(d,"y"),Width=Int(d,"width"),Height=Int(d,"height"),Collapsed=d.TryGetValue("collapsed",out v)&&v is bool&&(bool)v};
     if(String.IsNullOrEmpty(f.Id)||!new[]{"rule","folder","free","other"}.Contains(f.Kind)||store.Find(f.Id)!=null)continue;
     if(f.Kind=="other"&&store.Other!=null)continue;
+    if(d.TryGetValue("enabled",out v)&&v is bool)f.Enabled=(bool)v;
     f.Items=Strings(d,"items");
     var r=d.TryGetValue("rule",out v)?v as Dictionary<string,object>:null;
     if(r!=null){f.Rule.Extensions=Strings(r,"ext").Select(x=>x.ToLowerInvariant()).ToList();f.Rule.Keywords=Strings(r,"keywords");f.Rule.Days=Int(r,"days");}
@@ -97,7 +99,7 @@ public sealed class FenceStore {
   if(String.IsNullOrEmpty(Path))return;
   var list=Fences.Select(f=>new Dictionary<string,object>{
    {"id",f.Id},{"kind",f.Kind},{"title",f.Title},{"display",f.Display},{"folder",f.Folder},
-   {"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},{"collapsed",f.Collapsed},{"items",f.Items},
+   {"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},{"collapsed",f.Collapsed},{"enabled",f.Enabled},{"items",f.Items},
    {"rule",new Dictionary<string,object>{{"ext",f.Rule.Extensions},{"keywords",f.Rule.Keywords},{"days",f.Rule.Days}}}}).ToList();
   Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
   string temp=Path+".tmp";
@@ -115,10 +117,10 @@ public sealed class FenceStore {
   var taken=new HashSet<string>();var byKey=new Dictionary<string,DesktopEntry>();
   foreach(var e in desktop)if(!byKey.ContainsKey(e.Key))byKey[e.Key]=e;
   foreach(var f in fences)if(f.Kind!="folder")result[f.Id]=new List<DesktopEntry>();
-  foreach(var f in fences.Where(x=>x.Kind=="free"))foreach(var path in f.Items){
+  foreach(var f in fences.Where(x=>x.Enabled&&x.Kind=="free"))foreach(var path in f.Items){
    DesktopEntry e;if(byKey.TryGetValue(path.ToLowerInvariant(),out e)&&taken.Add(e.Key))result[f.Id].Add(e);
   }
-  foreach(var f in fences.Where(x=>x.Kind=="rule"))foreach(var e in desktop)if(!taken.Contains(e.Key)&&f.Rule.Matches(e,now)){taken.Add(e.Key);result[f.Id].Add(e);}
+  foreach(var f in fences.Where(x=>x.Enabled&&x.Kind=="rule"))foreach(var e in desktop)if(!taken.Contains(e.Key)&&f.Rule.Matches(e,now)){taken.Add(e.Key);result[f.Id].Add(e);}
   var other=fences.FirstOrDefault(x=>x.Kind=="other");
   if(other!=null)foreach(var e in desktop)if(!taken.Contains(e.Key)){taken.Add(e.Key);result[other.Id].Add(e);}
   return result;

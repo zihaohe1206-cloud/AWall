@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -43,7 +43,7 @@ public partial class MainWindow {
    // ---- Library and placements.
    blk.Load(store);
    var ids=blk.Library.Where(x=>x.BuiltIn).Select(x=>x.Manifest.Id).OrderBy(x=>x).ToList();
-   step("library.built-in",ids.SequenceEqual(new[]{"calendar","clock","date"})&&blk.LibraryErrors.Count==0,new{ids=String.Join(",",ids),errors=String.Join("；",blk.LibraryErrors)});
+   step("library.built-in",ids.SequenceEqual(new[]{"calendar","clock","date","now-playing","recent-files","spectrum","system-status"})&&blk.LibraryErrors.Count==0,new{ids=String.Join(",",ids),errors=String.Join("；",blk.LibraryErrors)});
    string error;var clock=blk.Add("clock",screen.DeviceName,null,null,out error);
    var area=screen.WorkingArea;
    bool anchored=clock!=null&&sb.Left+clock.X+clock.Width<=area.Right&&sb.Left+clock.X+clock.Width>=area.Right-(int)(80*blk.Scale)&&sb.Top+clock.Y>=area.Top;

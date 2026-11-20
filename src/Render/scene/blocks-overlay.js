@@ -28,6 +28,13 @@
         if (Object.prototype.hasOwnProperty.call(values, key)) try { fn(values[key]); } catch (e) {}
       }
     };
+    function receive(channel, value) {
+      values[channel] = value;
+      var handlers = subs[channel] || [];
+      handlers.forEach(function (fn) { try { fn(value); } catch (err) {} });
+      if (channel.indexOf('folder:') === 0 && channel !== 'folder:$selected') receive('folder:$selected', value);
+    }
+    window.__awallPrivate = receive;
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (e.source !== window.parent || !d) return;
@@ -72,10 +79,11 @@
     for (var i = 0; i < list.length; i++) {
       var b = list[i], el = null;
       for (var j = 0; j < r.children.length; j++) if (r.children[j].dataset.key === b.key) { el = r.children[j]; break; }
-      if (el && el.dataset.src !== b.src) { el.remove(); el = null; }
+      var channels = JSON.stringify(b.data || []);
+      if (el && (el.dataset.src !== b.src || el.dataset.channels !== channels)) { el.remove(); el = null; }
       if (!el) {
         el = document.createElement(b.kind === 'image' ? 'img' : 'iframe');
-        el.dataset.key = b.key; el.dataset.src = b.src;
+        el.dataset.key = b.key; el.dataset.src = b.src; el.dataset.channels = channels;
         if (el.tagName === 'IFRAME') { el.setAttribute('scrolling', 'no'); el.setAttribute('sandbox', 'allow-scripts'); el.setAttribute('tabindex', '-1'); }
         (function (node) {
           node.addEventListener('load', function () {

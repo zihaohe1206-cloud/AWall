@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 18px; background: #202936ed; color: #edf1f7; font: 14px/1.5 "Segoe UI", sans-serif; border-radius: 14px; height: 100vh; overflow: hidden; }
+h1 { margin: 0 0 9px; font-size: 17px; font-weight: 600; }
+img { width: 62px; height: 62px; object-fit: cover; float: left; margin-right: 12px; } progress { display: block; width: 100%; margin-top: 14px; }
+</style></head><body><h1>正在播放</h1><img id="art" hidden><strong id="track">暂无媒体会话</strong><div id="artist"></div><progress id="progress" value="0" max="1"></progress>
+<script>
+awall.on('theme', function (v) {
+  document.body.style.background = v.back;
+  document.body.style.color = v.text;
+  document.body.style.setProperty('--accent', v.accent);
+});
+awall.on('media', function (v) {
+  track.textContent = v.available ? v.title : '暂无媒体会话';
+  artist.textContent = v.artist || '';
+  art.hidden = !v.cover;
+  if (v.cover) art.src = v.cover; else art.removeAttribute('src');
+  progress.max = v.duration || 1;
+  progress.value = v.position || 0;
+});
+</script></body></html>

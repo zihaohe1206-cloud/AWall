@@ -17,6 +17,7 @@ public abstract class DataSource {
  public virtual bool RefreshesStatic {get {return false;}}
  // The current value, also while stopped (static displays read it when they render).
  public abstract object Read(string display);
+ public virtual System.Threading.Tasks.Task<object> ReadOnce(string display){return System.Threading.Tasks.Task.FromResult(Read(display));}
  public virtual void Start(){}
  public virtual void Stop(){}
  internal Action<string,object> Publish;
@@ -26,9 +27,7 @@ public abstract class DataSource {
 public sealed class DataHub {
  // "sys.cpu" -> "sys", "theme" -> "theme", "folder:C:\x" stays whole.
  public static string SourceOf(string declared){
-  if(String.IsNullOrWhiteSpace(declared))return null;declared=declared.Trim();
-  if(declared.IndexOf(':')>=0)return declared;
-  int dot=declared.IndexOf('.');return (dot<0?declared:declared.Substring(0,dot)).ToLowerInvariant();
+  return DataPermissions.SourceOf(declared);
  }
  readonly Dictionary<string,DataSource> sources=new Dictionary<string,DataSource>(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> active=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -44,7 +43,14 @@ public sealed class DataHub {
   s.Publish=delegate(string display,object value){Emit(s,display,value);};
  }
  public IEnumerable<DataSource> Sources {get {return sources.Values;}}
- public DataSource Source(string name){DataSource s;return name!=null&&sources.TryGetValue(SourceOf(name),out s)?s:null;}
+ public DataSource Source(string name){
+  DataSource source;
+  return name!=null && sources.TryGetValue(SourceOf(name)??"",out source)?source:null;
+ }
+ internal void EnsureFolder(string channel){
+  if(channel!=null && channel.StartsWith("folder:",StringComparison.OrdinalIgnoreCase) && !sources.ContainsKey(channel))
+   Register(new FolderSource(channel.Substring(7)));
+ }
  public bool IsActive(string name){return active.Contains(SourceOf(name)??"");}
  public IEnumerable<string> Active {get {return active.ToList();}}
  public int PublishCount(string name){int n;return counts.TryGetValue(SourceOf(name)??"",out n)?n:0;}
@@ -52,22 +58,32 @@ public sealed class DataHub {
  // Channels some visible page subscribes to: start the missing sources, stop the rest.
  public void SetDemand(IEnumerable<string> channels){
   var want=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-  foreach(var c in channels??new string[0]){var s=SourceOf(c);if(s!=null&&sources.ContainsKey(s))want.Add(s);}
+  foreach(var c in channels??new string[0]){var s=SourceOf(c);EnsureFolder(s);if(s!=null&&sources.ContainsKey(s))want.Add(s);}
   foreach(var name in active.Where(x=>!want.Contains(x)).ToList()){
    active.Remove(name);try{sources[name].Stop();}catch(Exception e){Say("数据源 "+name+" 停止失败："+e.Message);}
   }
   foreach(var name in want.Where(x=>!active.Contains(x)).ToList()){
-   active.Add(name);try{sources[name].Start();}catch(Exception e){Say("数据源 "+name+" 启动失败："+e.Message);}
+   active.Add(name);last.Remove(name+"|");try{sources[name].Start();}catch(Exception e){active.Remove(name);sources[name].Stop();Say("数据源 "+name+" 启动失败："+e.Message);}
   }
  }
  public void StopAll(){SetDemand(null);}
 
  public string Serialize(object value){try{return json.Serialize(value);}catch{return "null";}}
+ // New live players get the last authorized sample without starting a stopped private source.
+ public Dictionary<string,string> LiveSnapshot(string display,IEnumerable<string> channels){
+  var set=channels.ToList();
+  var result=Snapshot(display,set.Where(c=>!DataPermissions.Restricted(c)));
+  foreach(var channel in set.Where(DataPermissions.Restricted)){
+   string value;
+   if(IsActive(channel)&&last.TryGetValue(channel+"|",out value))result[channel]=value;
+  }
+  return result;
+ }
  // Current values of these channels for one display (a new page, a static render).
  public Dictionary<string,string> Snapshot(string display,IEnumerable<string> channels){
   var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(var c in channels??new string[0]){
-   var name=SourceOf(c);DataSource s;if(name==null||result.ContainsKey(name)||!sources.TryGetValue(name,out s))continue;
+   var name=SourceOf(c);EnsureFolder(name);DataSource s;if(name==null||result.ContainsKey(name)||!sources.TryGetValue(name,out s))continue;
    try{result[name]=Serialize(s.Read(s.PerDisplay?display:null));}catch(Exception e){Say("数据源 "+name+" 读取失败："+e.Message);}
   }
   return result;
