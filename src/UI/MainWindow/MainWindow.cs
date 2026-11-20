@@ -126,7 +126,7 @@ public partial class MainWindow : Window {
  // later from the tray, and its Loaded must not restore a second time).
  void Startup(){
   if(started)return;started=true;
-  if(testMode){Hide();var a=Environment.GetCommandLineArgs();int at=Array.IndexOf(a,"--test-file");if(at>=0&&at+1<a.Length){string f=Path.GetFullPath(a[at+1]);items=new List<Item>{new Item(){Title=Path.GetFileName(f),Type=Item.TypeOf(f),File=f,Preview=""}};Bind();library.SelectedIndex=0;}if(a.Contains("--test-fences"))TestFences();else if(a.Contains("--test-desktop"))TestDesktop();else if(a.Contains("--test-transitions"))TestTransitions();else if(a.Contains("--test-library"))TestLibrary();else RunTest();return;}
+  if(testMode){Hide();var a=Environment.GetCommandLineArgs();int at=Array.IndexOf(a,"--test-file");if(at>=0&&at+1<a.Length){string f=Path.GetFullPath(a[at+1]);items=new List<Item>{new Item(){Title=Path.GetFileName(f),Type=Item.TypeOf(f),File=f,Preview=""}};Bind();library.SelectedIndex=0;}if(a.Contains("--test-blocks"))TestBlocks();else if(a.Contains("--test-fences"))TestFences();else if(a.Contains("--test-desktop"))TestDesktop();else if(a.Contains("--test-transitions"))TestTransitions();else if(a.Contains("--test-library"))TestLibrary();else RunTest();return;}
   if(DesktopIcons.RecoverAfterCrash())SetStatus("上次 AWall 隐藏桌面图标后异常退出，已恢复桌面图标。");
   StartFences();
   RepairAutostart();wallpaper.ResetRotationClock();

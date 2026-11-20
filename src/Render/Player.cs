@@ -28,12 +28,15 @@ public class Player : Window {
  public bool Failed {get {return hostFailed||Scene.Failed;}}
  public string LastError {get {return hostFailed?hostError:Scene.LastError;}}
  public Action<string> Report;
+ // Decoration blocks for a display (set by WallpaperService): every new player starts with them.
+ public static Func<Forms.Screen,string> BlocksFor;
  public Player(Item item,Forms.Screen monitor) {
   Monitor=monitor;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
   ShowActivated=false;Background=Brushes.Black;Width=monitor.Bounds.Width;Height=monitor.Bounds.Height;
   // A renderable staging HWND; attach only after the backend produces a frame.
   Left=-32000;Top=-32000;WindowStartupLocation=WindowStartupLocation.Manual;
   Item=item;Scene=new ScenePlayer(item,monitor.DeviceName);Content=Scene.UsesMpv?null:Scene.View;
+  if(BlocksFor!=null)try{Scene.SetBlocks(BlocksFor(monitor));}catch{}
   Scene.Report+=ForwardReport;
   SourceInitialized+=delegate {Handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(Handle).AddHook(WindowMessage);
    Native.SetLong(Handle,-20,new IntPtr(Native.GetLong(Handle,-20).ToInt64()|0x08000080L));};

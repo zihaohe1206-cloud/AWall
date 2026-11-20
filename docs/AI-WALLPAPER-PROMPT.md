@@ -42,6 +42,20 @@ if (window.awall) { Object.assign(P, awall.properties); awall.onProperty = (k, v
 
 ---
 
+## 桌面装饰块
+
+装饰块是放在壁纸上的小组件（时钟、倒计时、名言卡片之类），图标盖在它上面，点击会穿过它。让 AI 生成时，把下面这段连同你的想法一起发过去：
+
+> 请做一个 AWall 桌面装饰块：【描述】。输出一个文件夹，里面有 `awall.json` 和 `index.html`。
+> 1. `awall.json` 的格式：`{"id":"英文短名","name":"中文名","version":"1.0","kind":"web","entry":"index.html","layer":"belowIcons","present":"realtime","size":{"width":360,"height":160},"anchor":"top-right"}`。`present` 的取值：内容会变就写 `realtime`；几分钟变一次就写 `interval`，并加上 `"interval": 300`；完全不变就写 `static`。`anchor` 是默认位置，可选 top-left / top / top-right / left / center / right / bottom-left / bottom / bottom-right。
+> 2. `index.html` 是单文件，CSS 和 JS 都内联。背景必须透明（`html,body{background:transparent}`），并在 `<head>` 里加 `<meta name="color-scheme" content="normal">`。内容按窗口大小自适应，可以用 `vh` / `vw`。
+> 3. 不能联网，也不能引用任何外部文件，包括 CDN。字体用系统字体。文字加一点阴影，保证在任何壁纸上都看得清。
+> 4. 用 `setTimeout` 定时更新，按需要对齐到整秒或整分。不要用 `requestAnimationFrame` 一直重画。监听 `message` 事件：收到 `{awall:'pause'}` 时停止更新，收到 `{awall:'resume'}` 时继续。
+
+把文件夹放进 `library\wallpapers` 旁边的 `library\blocks\` 里，然后在托盘里选“桌面分区 → 添加装饰块”，或运行 `AWallCmd block.reload` 再 `AWallCmd block.add block=<id>`。内置的 `bin\blocks\clock` 可以当作示例。
+
+---
+
 ## 不需要动画的壁纸
 
 如果画面只需要几分钟变一次（数据可视化、日历、名言），把上面第 4、5 条换成下面这条，AWall 就不会让页面一直运行：

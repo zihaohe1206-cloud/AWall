@@ -12,7 +12,7 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
 
 现有的 MP4 / PKG / HTML 壁纸就是 `Wallpaper` 层的实时内容；AI 生成的 HTML 壁纸已经是内容包的雏形。
 
-已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐（见下）。还没有宿主加载块，也没有数据源。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
+已实现：数据模型和清单校验（`Features/Desktop/DesktopModel.cs`）、`AboveIcons` 层的挂载和图标显隐、分区、装饰块（`belowIcons` 层，画进壁纸）和编辑桌面（见下文和第 3 节）。还没有数据源（路线图第 6 步）。桌面美化的产品形态、交互和路线图见 [桌面美化任务](tasks/desktop.md)；实现并经用户验收后再写回本文档。
 
 ### AboveIcons 层与图标显隐
 
@@ -122,7 +122,41 @@ AWall 是给 Windows 桌面套上的一层：壁纸和桌面美化是两条产�
 | `data` | 数据源名列表 | 由宿主拉取后推送；**块自己不发网络请求** |
 | `interactive` | bool | 需要点击的块必须放在 `aboveIcons` 层 |
 
-HTML 块沿用现有 HTML 壁纸的约定：注入 `web-shim.js`（帧率上限、暂停、光标、错误上报、`window.awall`），用 `awall-properties` 声明可调参数，外网请求默认拦截（jsdelivr / unpkg / cdnjs 库文件例外，首次下载后缓存）。校验逻辑在 `BlockManifest.Load` / `Validate`。
+校验逻辑在 `BlockManifest.Load` / `Validate`。
+
+### 装饰块（已实现：`belowIcons` 层的 `web` / `image` 块）
+
+- **块库**（`Features/Desktop/BlockService`）：
+  - 内置块在 `bin\blocks`，由 `src\Render\blocks` 复制过去，目前有 `clock` 大时钟、`date` 日期卡、`calendar` 月历；用户块在 `library\blocks`，路径定义在 `Core/Library/BlockFolders`。
+  - 用户块和内置块同 id 时，用户块优先。
+  - 只接受 `layer: belowIcons`、`kind: web | image` 的块；`aboveIcons` 和 `native` 块尚未接入，扫描时会列入 `LibraryErrors`。
+- **放置**：保存在 `%LOCALAPPDATA%\AWall\blocks.json`，记录块 id、显示器和相对该显示器左上角的像素坐标。默认大小取清单里的 `size`（CSS 像素）乘以缩放比例，位置按 `anchor` 放在工作区内。
+- **怎么画出来**：子窗口不能透明（见 1 节），所以装饰块不是窗口，而是画在每块屏的壁纸里：
+  - **实时档**：`ScenePlayer` 把两个虚拟主机 `blocks.awall.local` / `userblocks.awall.local` 映射到块目录，并在每个壁纸页面（视频页、PKG 页、HTML 壁纸）创建文档时注入 `scene/blocks-overlay.js`。这个脚本只在顶层页面生效，在页面最上层放一个 `position:fixed`、`pointer-events:none` 的容器。
+    - 每个块是一个 `sandbox="allow-scripts"` 的透明 iframe，`image` 块用 `<img>`。
+    - 主程序用 `window.__awallBlocks(list)` 下发位置（显示器像素，脚本里按 `devicePixelRatio` 换算）。每次页面导航完成都会重新下发。
+    - 壁纸暂停时，用 `postMessage({awall:"pause"})` 通知块。
+    - 新建的播放器通过 `Player.BlocksFor` 拿到这块屏的块；移动或增删块时，`WallpaperService.PushBlocks` 更新已有页面。
+  - **静态档**（图片）：有装饰块的屏，用一个临时页面（`compose\compose-<屏>.html`，背景是图片的副本）加上这些块离屏渲染，再交给 Windows（`RenderComposite`）。
+  - **快照档**（网页）：快照页本身就带着块。截图前会等所有块加载完（`BlocksReady`，最多 4 秒）。
+  - **静态屏的刷新**：块里有 `realtime` 内容时每 60 秒重绘，对齐到整分后 1 秒；`interval` 块按它的间隔（最少 60 秒）；`static` 块只画一次。
+- **限制**：
+  - 块页面运行在沙箱里，不能联网，CDN 库也不行。只能自己算的数据（例如时间）可以直接用；其他数据要等第 6 步的数据源。
+  - mpv 后端没有页面，不显示装饰块，状态栏会提示。
+  - 块的可调参数（`awall-properties`）还没接入。
+
+### 编辑桌面（`Features/Desktop/DesktopEditor`）
+
+- **入口**：
+  - `desktop.edit` 命令，以及托盘“编辑桌面”；
+  - 桌面右键菜单“编辑桌面（AWall）”（`Platform/ExplorerMenu`）。它写在 `HKCU\Software\Classes\DesktopBackground\Shell\AWall.EditDesktop` 下，命令是 `AWall.exe --edit-desktop`：AWall 已在运行时，通过命令管道让它进入编辑模式；没有运行时，就先启动再进入。设置项是 `fences.json` 里的 `explorerMenu`，默认开启，每次启动都会把注册表里的路径更新为当前的 `AWall.exe`。
+- **进入**：先用 Shell 的 `MinimizeAll` 最小化所有窗口（退出时用 `UndoMinimizeALL` 恢复），再在每块屏放一个置顶的透明 WPF 窗口，铺上 40 DIP 的网格，并留一层很淡的底色：完全透明的像素会让点击穿透过去。
+  - 有全屏程序时（`SHQueryUserNotificationState` 返回 2 / 3 / 4）拒绝进入：游戏和演示没法被最小化，编辑层会盖在它们上面。
+- **框**：分区和装饰块都显示成可拖动的框，拖动时按 10 像素对齐，右下角可以改大小。
+  - 分区的窗口跟着鼠标实时移动（`FenceService.Preview`），松开鼠标时存盘（`Moved`）。
+  - 装饰块拖动时只更新实时档的页面，松开时存盘，静态屏这时才重新合成。
+  - 分区或块有增删时，编辑层会重建。
+- **工具栏**：添加装饰块、新建分区、删除所选、完成。键盘上 Delete 删除，Esc / Enter 完成。
 
 ## 4. 开销原则
 
@@ -193,6 +227,12 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `fence.theme` | | 按当前壁纸重新给分区取色 |
 | `desktop.clean` | `[on=on\|off]` | 干净桌面：隐藏 / 恢复图标和全部分区，不带参数时切换，等同双击桌面空白处 |
 | `desktop.double-click` | `on=on\|off` | 双击空白桌面隐藏的开关，默认开启 |
+| `block.list` / `block.reload` | | 列出块库和已放置的装饰块 / 重新扫描块库 |
+| `block.add` | `block=<块 id> [display=1..n] [x= y=]` | 放置装饰块 |
+| `block.remove` / `block.set` | `id=`；`set` 可改 `x` `y` `width` `height` | 移除 / 移动装饰块（像素，相对所在显示器） |
+| `desktop.edit` | `[on=on\|off]` | 进入 / 退出编辑桌面；有全屏程序时失败 |
+| `desktop.explorer-menu` | `on=on\|off` | 桌面右键菜单里的“编辑桌面（AWall）”，默认开启 |
+| `wallpaper.snapshot` | `file=<图片> [display=1..n]` | 把显示器当前画面（含装饰块）存成图片，方便脚本和 agent 查看效果 |
 
 `wallpaper.status` 的每块显示器带 `route`：`live` / `system-wallpaper` / `snapshot`。
 

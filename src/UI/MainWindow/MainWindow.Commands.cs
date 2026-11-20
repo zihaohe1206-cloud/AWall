@@ -25,11 +25,19 @@ public partial class MainWindow {
   commands.Register("wallpaper.next","wallpaper.next","轮播到下一张",delegate(CommandArgs a){if(current==null)return CommandResult.Fail("当前没有壁纸。");wallpaper.RotateNow(true);return CommandResult.Success("正在切换到下一张。");});
   commands.Register("wallpaper.stop","wallpaper.stop","停止动态壁纸并清除恢复布局",delegate(CommandArgs a){wallpaper.Stop();return CommandResult.Success("动态壁纸已停止。");});
   commands.Register("wallpaper.lock-snapshot","wallpaper.lock-snapshot","把主显示器当前画面设为锁屏图片",delegate(CommandArgs a){if(!wallpaper.CanSyncLock)return CommandResult.Fail("请先加载壁纸，再同步锁屏快照。");wallpaper.SyncLock();return CommandResult.Success("正在同步锁屏快照。");});
+  commands.Register("wallpaper.snapshot","wallpaper.snapshot file=<图片路径> [display=1..n]","把某块显示器当前的画面（含装饰块）存成图片",delegate(CommandArgs a){
+   string file=a.Get("file");if(String.IsNullOrEmpty(file))return CommandResult.Fail("缺少参数 file。");
+   string device,error;if(!TryDisplay(a.Get("display"),out device,out error))return CommandResult.Fail(error);
+   var screen=device==null?Forms.Screen.PrimaryScreen:Forms.Screen.AllScreens.First(s=>s.DeviceName==device);
+   string target=Path.GetFullPath(file);
+   wallpaper.SnapshotToAsync(screen,target).ContinueWith(t=>Dispatcher.BeginInvoke(new Action(delegate{SetStatus(t.IsFaulted?"截图失败："+t.Exception.GetBaseException().Message:t.Result==null?"这块显示器没有可截的画面。":"已保存画面："+t.Result);})));
+   return CommandResult.Success("正在保存画面："+target);
+  });
   commands.Register("library.scan","library.scan","重新扫描素材库",delegate(CommandArgs a){Scan();return CommandResult.Success("已扫描 "+items.Count+" 个素材。");});
   commands.Register("library.list","library.list","列出素材库",delegate(CommandArgs a){return CommandResult.Success(items.Count+" 个素材",items.Select(x=>new Dictionary<string,object>{{"title",x.Title},{"type",x.Type},{"file",x.File}}).ToList());});
   commands.Register("rotation.set","rotation.set [on=on|off] [minutes=5|15|30|60|180] [order=sequential|random]","设置轮播",CmdRotation);
   commands.Register("autostart.set","autostart.set on=on|off","开机自动启动",CmdAutostart);
-  RegisterFenceCommands();
+  RegisterFenceCommands();RegisterBlockCommands();
   commands.Register("desktop.icons","desktop.icons [visible=on|off]","显示 / 隐藏系统桌面图标（不带参数时切换；退出 AWall 时总会恢复）",CmdIcons);
   commands.Register("system-wallpaper.set","system-wallpaper.set file=<图片> [display=all|1..n]","任意位置的图片设为 Windows 系统壁纸（静态档：AWall 不参与渲染；其他显示器的动态壁纸保持不变）",CmdSystemWallpaper);
  }

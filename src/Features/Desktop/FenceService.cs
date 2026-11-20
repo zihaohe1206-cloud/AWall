@@ -64,6 +64,7 @@ public sealed class FenceService {
   Say(on?"已隐藏桌面图标和分区，再次双击桌面空白处恢复。":"已恢复桌面图标和分区。");Raise();
  }
  public void SetDoubleClickHide(bool on){Store.DoubleClickHide=on;Save();UpdateHook();Raise();}
+ public void SetExplorerMenu(bool on){Store.ExplorerMenu=on;Save();Raise();}
  void UpdateHook(){
   bool want=started&&!stopping&&Store.DoubleClickHide;
   if(want&&doubleClick==null){
@@ -208,6 +209,8 @@ public sealed class FenceService {
   if(!v.Config.Collapsed)v.Config.Height=b.Height;
   Save();Raise();
  }
+ // Edit mode: follow the pointer live (screen pixels), then commit with Moved.
+ public void Preview(FenceView v,System.Drawing.Rectangle b){if(v!=null&&!Clean)try{v.Mount(ClampToDisplay(v.Config,b));}catch{}}
  public bool SetGeometry(string id,int? x,int? y,int? w,int? h){
   var f=Store.Find(id);if(f==null)return false;
   if(x.HasValue)f.X=x.Value;if(y.HasValue)f.Y=y.Value;if(w.HasValue)f.Width=w.Value;if(h.HasValue)f.Height=h.Value;

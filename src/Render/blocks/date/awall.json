@@ -1,0 +1,14 @@
+{
+  "id": "date",
+  "name": "日期卡",
+  "version": "1.0",
+  "kind": "web",
+  "entry": "index.html",
+  "layer": "belowIcons",
+  "present": "realtime",
+  "fps": 1,
+  "size": { "width": 200, "height": 210 },
+  "anchor": "top-left",
+  "data": ["time"],
+  "interactive": false
+}

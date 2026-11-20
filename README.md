@@ -59,6 +59,19 @@ AWall 是 Windows 动态桌面壁纸工具，支持 MP4、Wallpaper Engine 的 P
 - **配色**：分区是深色卡片，色调取自所在屏幕的当前壁纸，选中色取壁纸里最饱和的颜色。每次换壁纸后，配色会在约 0.7 秒内渐变过去。
 - 命令行用 `fence.*` 系列命令，例如 `AWallCmd fence.add kind=rule preset=images`。
 
+### 装饰块与编辑桌面
+
+- **装饰块**：时钟、日期卡、月历这类只用来看的小组件，画在壁纸里面、桌面图标下方，点击会穿过它落到桌面。在托盘“桌面分区 → 添加装饰块”里放置，也可以用命令 `block.add block=clock`。
+  - 动态壁纸（视频、PKG、网页）：装饰块叠在壁纸页面上，不另开窗口，也不多开浏览器进程。
+  - 图片壁纸和网页快照：装饰块合成进交给 Windows 的那张图。块里有会变的内容（比如时钟）时，每分钟重新合成一次，时间对齐到整分。
+  - 用 mpv 播放器放视频时，没有网页可画，装饰块不显示。
+  - 内置块在 `bin\blocks`。自己做或让 AI 生成的块放进 `library\blocks\<名字>\`，格式见 [AI 网页壁纸生成指南](docs/AI-WALLPAPER-PROMPT.md#桌面装饰块)。
+- **编辑桌面**：从托盘“编辑桌面”进入，或者在桌面右键菜单里选“编辑桌面（AWall）”（Windows 11 在“显示更多选项”里）。
+  - 进入后会最小化所有窗口，每块屏铺一层带网格的编辑层。分区和装饰块都显示成可以拖动的框，右下角可以改大小，位置会对齐网格。
+  - 顶部工具栏可以添加装饰块、新建分区、删除所选。Esc、Enter 或点“完成”退出，窗口会恢复。
+  - 有全屏程序（游戏、演示、全屏视频）在运行时，不会进入编辑模式。
+  - 不想在桌面右键菜单里看到这一项，可以在托盘“桌面分区”里取消勾选，或运行 `desktop.explorer-menu on=off`。
+
 ### 命令行控制
 
 AWall 运行时，可以用 `bin/AWallCmd.exe` 从终端、脚本或 agent 执行和按钮相同的命令（命令表见[架构文档](docs/ARCHITECTURE.md#6-命令层)）：
@@ -105,6 +118,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `.\bin\AWall.exe --test-library` | 逐个检查支持的素材，记录画面、帧率和资源占用 | `compatibility/results.json`、`compatibility/perf-summary.txt`、`compatibility/perf-summary.json` |
 | `.\bin\AWall.exe --test-transitions` | 使用素材库中的 MP4 和 PKG 验证切换、失败回滚和布局恢复，各需至少一项 | `transition-test.json` |
 | `.\bin\AWall.exe --test-fences` | 分区：规则归类、存盘、文件夹分区的显示 / 监听 / 重命名、系统菜单、收起、窗口丢失后重新挂载、桌面接管。会读取桌面（不修改），并短暂隐藏桌面图标 | `fence-test.json` |
+| `.\bin\AWall.exe --test-blocks` | 装饰块：块库、放置与存盘、在网页 / 视频 / PKG 壁纸页面上绘制、移动和移除、图片合成；编辑模式的编辑层与拖动；资源管理器右键菜单的注册和移除（测完恢复原样）。会短暂显示编辑层 | `block-test.json` |
 | `.\bin\AWall.exe --test-desktop` | 桌面块的挂载、揭开、透明背景实验，以及图标显隐和异常退出恢复。会短暂隐藏桌面图标；没有全屏程序时会切换两次“显示桌面” | `desktop-test.json` |
 
 `--test-library` 支持 `--perf-seconds=N` 调整每项采样时间。测试 mpv 时可以加 `--video-backend=mpv`，并运行包含 mpv 的构建。首帧和截图可用于定位播放问题，特效还原程度需要对照原场景检查。
@@ -115,7 +129,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | --- | --- |
 | `src/App/`、`src/Core/` | 进程入口、路径、命令与命令管道、素材库、设置和布局模型 |
 | `src/Cli/` | 命令行前端 `AWallCmd.exe` 的入口（单独编译） |
-| `src/Platform/`、`src/Render/` | Windows 桌面挂载和系统设置、播放器、切换遮罩及 `src/Render/scene/` 页面资源 |
+| `src/Platform/`、`src/Render/` | Windows 桌面挂载和系统设置、播放器、切换遮罩、`src/Render/scene/` 页面资源和 `src/Render/blocks/` 内置装饰块 |
 | `src/Features/`、`src/UI/` | 壁纸参数、桌面美化模型、主窗口、托盘等界面 |
 | `src/Diagnostics/` | 自检和资源采样 |
 | `docs/`、`tools/` | 长期文档、需保留的任务文档、开发工具脚本 |

@@ -34,6 +34,9 @@ Copy-Item -LiteralPath "$src\Platform\Set-LockImage.ps1" -Destination "$output\S
 Copy-Item "$root\vendor\webview2\*.dll" -Destination "$output" -Force
 New-Item -ItemType Directory -Path "$output\scene" -Force | Out-Null
 Copy-Item "$src\Render\scene\*" -Destination "$output\scene" -Force
+# Built-in decoration blocks (BlockFolders.BuiltIn): one folder per block with awall.json.
+New-Item -ItemType Directory -Path "$output\blocks" -Force | Out-Null
+Copy-Item "$src\Render\blocks\*" -Destination "$output\blocks" -Recurse -Force
 Copy-Item -LiteralPath "$root\vendor\webwallgl\webwallgl.global.min.js" -Destination "$output\scene" -Force
 Copy-Item -LiteralPath "$root\vendor\webwallgl\LICENSE" -Destination "$output\scene\WebWallGL-LICENSE.txt" -Force
 Copy-Item -LiteralPath "$root\vendor\mediabunny\LICENSE" -Destination "$output\scene\Mediabunny-LICENSE.txt" -Force

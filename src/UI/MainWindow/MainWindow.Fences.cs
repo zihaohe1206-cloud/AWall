@@ -19,6 +19,7 @@ public partial class MainWindow {
   wallpaper.Changed+=delegate{if(!wallpaper.Loading)ScheduleFenceTheme();};
   fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleFenceTheme();};
   try{fences.Start(Path.Combine(AppPaths.Data,"fences.json"));}catch(Exception e){SetStatus("桌面分区启动失败："+e.Message);}
+  StartBlocks();
  }
  readonly System.Windows.Threading.DispatcherTimer themeTimer=new System.Windows.Threading.DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(900)};
  bool themeBusy;
@@ -112,6 +113,7 @@ public partial class MainWindow {
    trayFences.DropDownItems.Add("新建自由分区",null,delegate{Run("fence.add",new CommandArgs().Set("kind","free"));});
    trayFences.DropDownItems.Add("新建文件夹分区…",null,delegate{fences.AddFolderInteractive(null);});
    trayFences.DropDownItems.Add(new Forms.ToolStripSeparator());
+   AddBlockTray(trayFences);
    bool dbl=fences.Store!=null&&fences.Store.DoubleClickHide;
    trayFences.DropDownItems.Add(new Forms.ToolStripMenuItem("双击桌面空白处隐藏图标和分区",null,delegate{Run("desktop.double-click",new CommandArgs().Set("on",dbl?"off":"on"));}){Checked=dbl});
    bool unlocked=fences.Store!=null&&fences.Store.Unlocked;
