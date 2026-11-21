@@ -68,6 +68,16 @@ public static class ShellItems {
   }catch{}
   return list.OrderBy(x=>x.IsFolder?0:1).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
  }
+ // One item by path (a file, a folder or "::{GUID}"); null when it no longer exists.
+ public static DesktopEntry Entry(string path){
+  if(String.IsNullOrEmpty(path))return null;
+  if(path.StartsWith("::")){string name=DisplayName(path);return name==null?null:new DesktopEntry(){Path=path,Name=name,Extension="",IsVirtual=true};}
+  try{
+   FileSystemInfo info=Directory.Exists(path)?(FileSystemInfo)new DirectoryInfo(path):File.Exists(path)?new FileInfo(path):null;
+   if(info==null)return null;bool folder=info is DirectoryInfo;
+   return new DesktopEntry(){Path=info.FullName,Name=DisplayName(info.FullName)??info.Name,Extension=folder?"":info.Extension.ToLowerInvariant(),IsFolder=folder,Created=info.CreationTime,Modified=info.LastWriteTime};
+  }catch{return null;}
+ }
 
  // ---- Names and icons
  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct FileInfoW {public IntPtr Icon;public int IconIndex;public uint Attributes;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string DisplayName;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=80)] public string TypeName;}

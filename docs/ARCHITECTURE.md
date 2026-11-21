@@ -212,9 +212,9 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | Core | `src/Core` | 纯数据与规则：素材模型与扫描（`Item`、`LibraryScanner`、`WeImport`）、设置（`AppSettings`）、布局模型（`SavedLayout`）、命令总线（`CommandBus`） | 引用 UI、Render、Platform；调用 Windows 窗口 API |
 | Platform | `src/Platform` | Windows 相关能力：桌面宿主挂载（`DesktopHost`，含 `AboveIcons` 挂载与揭开）、图标显隐（`DesktopIcons`）、Shell 项目与右键菜单（`ShellItems`）、双击空白桌面（`DesktopDoubleClick`）、Win32 声明（`Native`）、系统壁纸（`SystemWallpaper`）、开机启动（`Autostart`）、锁屏（`LockScreen` + `Set-LockImage.ps1`）、系统静态背景截图（`StartupBackdrop`） | 引用 UI |
 | Render | `src/Render` | 产生像素：WebView2 场景宿主（`ScenePlayer` + `scene/`）、mpv（`MpvPlayer`）、桌面播放窗口（`Player`）、切换遮罩（`TransitionCover`）、CDN 缓存（`WebCdn`） | 引用 UI |
-| Features | `src/Features` | 产品线：`Wallpaper`（播放控制器 `WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、预热播放器、暂停规则、桌面恢复、轮播、布局保存；HTML 参数 `WebProperties`）、`Desktop`（层 / 块 / 场景模型、呈现策略、块窗口 `BlockWindow`、分区 `FenceService` / `FenceView` / `FenceModel` / `WallpaperPalette`、数据频道 `DataHub`） | 引用 UI |
+| Features | `src/Features` | 产品线：`Wallpaper`（播放控制器 `WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、预热播放器、暂停规则、桌面恢复、轮播、布局保存；HTML 参数 `WebProperties`）、`Desktop`（层 / 块 / 场景模型、呈现策略、块窗口 `BlockWindow`、分区 `FenceService` / `FenceView` / `FenceModel` / `WallpaperPalette`、数据频道 `DataHub`、收纳 `ShelfService` / `ShelfModel`） | 引用 UI |
 | UI | `src/UI` | 展示和转发：主窗口（按关注点拆成 partial）、托盘、主题、参数窗口、导入窗口 | 自己实现业务规则；绕过命令表 |
-| Diagnostics | `src/Diagnostics` | 自检和性能测量（`PerfProbe`、`MainWindow.SelfTest`、`MainWindow.DesktopTest`、`MainWindow.FenceTest`、`MainWindow.BlockTest`、`MainWindow.DataTest`） | 被正式功能依赖 |
+| Diagnostics | `src/Diagnostics` | 自检和性能测量（`PerfProbe`、`MainWindow.SelfTest`、`MainWindow.DesktopTest`、`MainWindow.FenceTest`、`MainWindow.BlockTest`、`MainWindow.DataTest`、`MainWindow.ShelfTest`） | 被正式功能依赖 |
 
 ### 规则
 
@@ -269,6 +269,10 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `block.remove` / `block.set` | `id=`；`set` 可改 `x` `y` `width` `height` | 移除 / 移动装饰块（像素，相对所在显示器） |
 | `desktop.edit` | `[on=on\|off]` | 进入 / 退出编辑桌面；有全屏程序时失败 |
 | `desktop.explorer-menu` | `on=on\|off` | 桌面右键菜单里的“编辑桌面（AWall）”，默认开启 |
+| `shelf.list` / `shelf.search` / `shelf.refresh` | `list`：`[category=apps\|media\|files] [items=on]`；`search`：`q= [limit=]` | 收纳：列出类别和小标题分组、按名称搜索、重新读取 |
+| `shelf.source.add` / `shelf.source.remove` | `category=media\|files folder= [title=]` / `category= id=` | 给媒体、文件添加或移除来源文件夹（软件只收桌面） |
+| `shelf.section.add` / `set` / `remove` | `category= title=` / `category= id= title=` / `category= id=` | 小标题分区：新建、重命名、删除（项目回到来源，文件不动） |
+| `shelf.item.add` / `shelf.item.remove` | `category= path= [section=]` / `category= path=` | 手动添加项目或放进分区 / 移出（不移动文件） |
 | `wallpaper.snapshot` | `file=<图片> [display=1..n]` | 把显示器当前画面（含装饰块）存成图片，方便脚本和 agent 查看效果 |
 
 `wallpaper.status` 的每块显示器带 `route`：`live` / `system-wallpaper` / `snapshot`。
@@ -282,4 +286,4 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 - **执行**：管道线程收到请求后用 `Dispatcher.Invoke` 切到 UI 线程执行命令并序列化结果，最长等 30 秒，超时回“AWall 正忙”。执行同样记入 `commands.log`；管道自身的错误记入 `command-pipe.log`。
 - **命令行**：`CommandLine.Run` 是唯一的命令行实现，有两个入口：控制台程序 `AWallCmd.exe`（`src/Cli/`，由 `build.ps1` 单独编译，只带 `CommandPipe.cs`、`AppPaths.cs`、`CommandBus.cs`）和 `AWall.exe --cmd`（窗口程序，先附着调用方的控制台；PowerShell / cmd 不等待窗口程序，所以终端里用 `AWallCmd.exe`）。
 
-MCP 桥接尚未实现，见[任务页](tasks/desktop.md)路线图第 7 步。
+MCP 桥接尚未实现，见[任务页](tasks/desktop.md)路线图第 8 步。

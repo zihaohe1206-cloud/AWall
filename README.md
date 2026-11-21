@@ -136,6 +136,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `.\bin\AWall.exe --test-fences` | 分区：规则归类、存盘、文件夹分区的显示 / 监听 / 重命名、系统菜单、收起、窗口丢失后重新挂载、桌面接管。会读取桌面（不修改），并短暂隐藏桌面图标 | `fence-test.json` |
 | `.\bin\AWall.exe --test-blocks` | 装饰块：块库、放置与存盘、在网页 / 视频 / PKG 壁纸页面上绘制、移动和移除、图片合成；编辑模式的编辑层与拖动；资源管理器右键菜单的注册和移除（测完恢复原样）。会短暂显示编辑层 | `block-test.json` |
 | `.\bin\AWall.exe --test-data` | 数据频道：按需启停与去重，`time` / `idle` / `theme` 的读取，送进块和 HTML 壁纸（截图取色）、推送变化、重新加载后补发、图片合成，受限块与壁纸授权隔离、文件夹变化、系统媒体和频谱、遮挡与手动暂停的 CPU 对比，以及场景切换、待机恢复和回滚。会在 `library\blocks` 里临时建一个测试块，测完删除 | `data-test.json` |
+| `.\bin\AWall.exe --test-shelf` | 收纳：分类规则、按来源分组、小标题分区、手动添加、搜索、文件夹监听（只标记、用到时才重读）、重命名跟随、存盘。用临时文件夹充当桌面，最后只读地核对真实桌面每一项都恰好归入一类 | `shelf-test.json` |
 | `.\bin\AWall.exe --test-desktop` | 桌面块的挂载、揭开、透明背景实验，以及图标显隐和异常退出恢复。会短暂隐藏桌面图标；没有全屏程序时会切换两次“显示桌面” | `desktop-test.json` |
 
 `--test-library` 支持 `--perf-seconds=N` 调整每项采样时间。测试 mpv 时可以加 `--video-backend=mpv`，并运行包含 mpv 的构建。首帧和截图可用于定位播放问题，特效还原程度需要对照原场景检查。

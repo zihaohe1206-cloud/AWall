@@ -18,7 +18,7 @@ public partial class MainWindow {
   fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleTheme();};
   try{fences.Start(Path.Combine(AppPaths.Data,"fences.json"));}catch(Exception e){SetStatus("桌面分区启动失败："+e.Message);}
   StartBlocks();
-  StartData();StartScenes();
+  StartData();StartScenes();StartShelf();
  }
  void RegisterFenceCommands(){
   commands.Register("fence.visible","fence.visible id=<分区> on=on|off","在当前桌面启用或隐藏分区，保留其配置",delegate(CommandArgs a){
