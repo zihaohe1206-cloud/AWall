@@ -17,7 +17,9 @@ public sealed class BlockWindow : Window {
  public System.Drawing.Rectangle Bounds {get;private set;}
  public bool Revealed {get;private set;}
  public WebView2 View {get;private set;}
- bool closed;
+ const int HideNative=0, ShowNoActivate=4;
+ [DllImport("user32.dll",EntryPoint="ShowWindow")] static extern bool ShowNativeWindow(IntPtr hwnd,int command);
+ bool closed,pageVisible=true;
  public bool IsClosed {get {return closed;}}
  public BlockWindow(UIElement content){
   WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;ShowActivated=false;
@@ -49,10 +51,16 @@ public sealed class BlockWindow : Window {
   if(await Task.WhenAny(done.Task,Task.Delay(15000))!=done.Task||!done.Task.Result)throw new InvalidOperationException("块页面加载失败。");
  }
  void EnsureShown(){if(Handle==IntPtr.Zero)Show();}
+ // Keep the WPF tree loaded and its HWND parented to Explorer across page flips.
+ internal void SetPageVisible(bool visible){
+  if(pageVisible==visible)return;
+  pageVisible=visible;
+  if(!closed&&Handle!=IntPtr.Zero&&IsVisible)ShowNativeWindow(Handle,visible?ShowNoActivate:HideNative);
+ }
  // bounds in screen pixels.
  public void Mount(System.Drawing.Rectangle bounds){
   if(closed)throw new ObjectDisposedException("BlockWindow");
-  EnsureShown();Bounds=bounds;DesktopHost.AttachAboveIcons(Handle,bounds);Revealed=false;
+  EnsureShown();Bounds=bounds;DesktopHost.AttachAboveIcons(Handle,bounds,pageVisible);Revealed=false;
  }
  public void Reveal(){if(closed)throw new ObjectDisposedException("BlockWindow");DesktopHost.Reveal(Handle,Bounds);Revealed=true;}
  public void Unreveal(){Mount(Bounds);}

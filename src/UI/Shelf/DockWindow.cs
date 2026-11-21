@@ -24,12 +24,13 @@ public sealed class DockWindow : Window {
  const double Slot=60,IconSize=46;
  readonly ShelfService shelf;
  readonly ShelfPanel panel;
- readonly StackPanel items;readonly Border bar,shelfButton,marker;
+ readonly StackPanel items;readonly Border bar,shelfButton,settingsButton,marker;readonly LiveGlass glass;
  readonly DispatcherTimer poll=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(200)};
  public IntPtr Handle {get;private set;}
  bool pageVisible=true,autoShown,menuOpen,fullScreen;
  DateTime outsideSince=DateTime.MaxValue;int pollTicks;
  public event Action<string> Status;
+ public Action OpenSettings; // the gear: opens AWall's 桌面设置
 
  public DockWindow(ShelfService shelf,ShelfPanel panel){
   this.shelf=shelf;this.panel=panel;
@@ -38,16 +39,20 @@ public sealed class DockWindow : Window {
   TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
   items=new StackPanel(){Orientation=Orientation.Horizontal};
   marker=new Border(){Width=3,Height=Slot-12,CornerRadius=new CornerRadius(1.5),Background=Glass.B(Glass.Accent),Visibility=Visibility.Collapsed,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
-  var line=new Border(){Width=1,Height=Slot-18,Margin=new Thickness(8,0,8,0),Background=Glass.B(Color.FromArgb(0x50,0xFF,0xFF,0xFF)),VerticalAlignment=VerticalAlignment.Center};
+  Func<Border> line=delegate{return new Border(){Width=1,Height=Slot-18,Margin=new Thickness(8,0,8,0),Background=Glass.B(Color.FromArgb(0x50,0xFF,0xFF,0xFF)),VerticalAlignment=VerticalAlignment.Center};};
   shelfButton=SlotFor(ShelfGlyph(),"收纳");
   shelfButton.MouseLeftButtonUp+=delegate(object s,MouseButtonEventArgs e){e.Handled=true;panel.Toggle();};
   shelfButton.MouseRightButtonUp+=delegate(object s,MouseButtonEventArgs e){e.Handled=true;ShowDockMenu(null);};
-  var row=new StackPanel(){Orientation=Orientation.Horizontal};row.Children.Add(items);row.Children.Add(line);row.Children.Add(shelfButton);
+  settingsButton=SlotFor(GearGlyph(),"桌面设置");
+  settingsButton.MouseLeftButtonUp+=delegate(object s,MouseButtonEventArgs e){e.Handled=true;if(OpenSettings!=null)OpenSettings();};
+  // 收纳 on the left, pinned items in the middle, settings on the right.
+  var row=new StackPanel(){Orientation=Orientation.Horizontal};row.Children.Add(shelfButton);row.Children.Add(line());row.Children.Add(items);row.Children.Add(line());row.Children.Add(settingsButton);
   var grid=new Grid();grid.Children.Add(row);grid.Children.Add(marker);
-  bar=new Border(){CornerRadius=new CornerRadius(22),Background=Glass.Surface(),BorderBrush=Glass.B(Glass.Edge),BorderThickness=new Thickness(1),Padding=new Thickness(10,8,10,8),Child=grid,AllowDrop=true};
+  bar=new Border(){CornerRadius=new CornerRadius(24),Background=Brushes.Transparent,Padding=new Thickness(10,8,10,8),Child=grid,AllowDrop=true};
   bar.MouseRightButtonUp+=delegate(object s,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;ShowDockMenu(null);}};
   bar.DragEnter+=DragOver;bar.DragOver+=DragOver;bar.DragLeave+=delegate{marker.Visibility=Visibility.Collapsed;};bar.Drop+=OnDrop;
-  Content=bar;
+  glass=new LiveGlass(this,24,delegate{return DesktopLook.DockClarity;},8,bar);
+  Content=glass.Host;
   SourceInitialized+=delegate{Handle=new WindowInteropHelper(this).Handle;Glass.ToolWindow(Handle,true);};
   SizeChanged+=delegate{Place();};
   shelf.Changed+=delegate{Dispatcher.BeginInvoke(new Action(Rebuild));};
@@ -69,7 +74,10 @@ public sealed class DockWindow : Window {
   if(want&&!IsVisible){Show();Place();}
   else if(!want&&IsVisible)Hide();
  }
+ System.Drawing.Rectangle lastArea;
  void Poll(){
+  // The work area grows when the AWall page hides the taskbar: follow it.
+  var nowArea=Forms.Screen.PrimaryScreen.WorkingArea;if(nowArea!=lastArea){lastArea=nowArea;if(IsVisible)Place();}
   if(++pollTicks%5==0){bool fs=Glass.FullScreenInFront();if(fs!=fullScreen){fullScreen=fs;Update();}}
   if(!shelf.Store.DockAutoHide||!pageVisible){if(autoShown){autoShown=false;Update();}return;}
   var c=Forms.Cursor.Position;var area=Forms.Screen.PrimaryScreen.WorkingArea;var b=Bounds;
@@ -85,7 +93,7 @@ public sealed class DockWindow : Window {
   if(Handle==IntPtr.Zero||ActualWidth<=0)return;
   double s=Glass.Scale;var area=Forms.Screen.PrimaryScreen.WorkingArea;
   Left=(area.Left+area.Width/2.0)/s-ActualWidth/2;Top=area.Bottom/s-ActualHeight-8;
-  Glass.Round(Handle,(int)Math.Round(ActualWidth*s),(int)Math.Round(ActualHeight*s),(int)Math.Round(22*s));
+  Glass.Round(Handle,(int)Math.Round(ActualWidth*s),(int)Math.Round(ActualHeight*s),(int)Math.Round(24*s));glass.Refresh();
  }
 
  // ---- Items
@@ -124,6 +132,11 @@ public sealed class DockWindow : Window {
   };
   slot.MouseRightButtonUp+=delegate(object s,MouseButtonEventArgs a){a.Handled=true;ShowDockMenu(e);};
   return slot;
+ }
+ UIElement GearGlyph(){
+  var tile=new Border(){CornerRadius=new CornerRadius(12),Background=new LinearGradientBrush(Color.FromRgb(0x9A,0xA3,0xB5),Color.FromRgb(0x5B,0x63,0x74),45)};
+  tile.Child=new TextBlock(){Text="\uE713",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=22,Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+  return tile;
  }
  UIElement ShelfGlyph(){
   // A 3 x 3 grid of rounded dots on an accent tile.

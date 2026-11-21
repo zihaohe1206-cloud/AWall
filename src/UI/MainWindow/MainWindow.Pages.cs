@@ -24,6 +24,11 @@ public partial class MainWindow {
   try{corners.Start();return corners.Running;}
   catch(Exception e){SetStatus("四角拖动翻页不可用："+e.Message);return false;}
  }
+ IntPtr ShellMessageWithPages(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled){
+  var result=ShellMessage(hwnd,message,wParam,lParam,ref handled);
+  if(taskbarCreated!=0&&(uint)message==taskbarCreated&&pages!=null)pages.ShellRestarted();
+  return result;
+ }
  void RegisterPageCommands(){
   commands.Register("desktop.page","desktop.page [page=awall|windows]","切换桌面页，无参数时翻页",delegate(CommandArgs a){
    if(pages==null)return CommandResult.Fail("桌面页面尚未启动。");
@@ -34,6 +39,13 @@ public partial class MainWindow {
     pages.SetPage(page);
    }
    return PageResult();
+  });
+  commands.Register("desktop.taskbar","desktop.taskbar [on=on|off]","查看或设置 AWall 页是否隐藏任务栏",delegate(CommandArgs a){
+   if(pages==null)return CommandResult.Fail("桌面页面尚未启动。");
+   if(a.Has("on")&&!a.IsFlag("on"))return CommandResult.Fail("on 应为 on 或 off。");
+   if(a.Has("on"))DesktopLook.HideTaskbar=a.Flag("on",true);
+   bool on=DesktopLook.HideTaskbar;
+   return CommandResult.Success(on?"AWall 页将隐藏任务栏。":"AWall 页将显示任务栏。",new Dictionary<string,object>{{"on",on},{"taskbarHidden",Taskbar.Hidden}});
   });
   commands.Register("desktop.clean","desktop.clean [on=on|off]","兼容命令：on 切到 Windows 页，off 切到 AWall 页，无参数时翻页",delegate(CommandArgs a){
    if(pages==null)return CommandResult.Fail("桌面页面尚未启动。");
@@ -52,7 +64,7 @@ public partial class MainWindow {
  }
  CommandResult PageResult(){
   bool windows=pages.Current==DesktopPages.WindowsPage;
-  return CommandResult.Success(windows?"当前为 Windows 页。":"当前为 AWall 页。",new Dictionary<string,object>{{"page",pages.Current},{"clean",windows}});
+  return CommandResult.Success(windows?"当前为 Windows 页。":"当前为 AWall 页。",new Dictionary<string,object>{{"page",pages.Current},{"clean",windows},{"taskbarHidden",Taskbar.Hidden},{"iconsHidden",!DesktopIcons.Visible}});
  }
 }
 }

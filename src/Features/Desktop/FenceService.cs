@@ -10,9 +10,8 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // Fences controller: loads fences.json, lists the desktop, sorts items into fences, keeps one FenceView per
 // visible fence mounted in the AboveIcons layer, and watches folders for changes.
-// Desktop takeover: while any rule / free fence exists, the system icons are hidden (DesktopIcons) and an
-// "其他" fence shows what no fence took, so nothing disappears. Exit / crash / Explorer restart bring the
-// icons back through DesktopIcons' rules; the health timer re-hides them after Explorer comes back.
+// The "其他" fence shows what no rule / free fence took. DesktopPages controls system icon visibility in
+// the application. Takeover still controls visibility when the service is used on its own.
 public sealed class FenceService {
  public FenceStore Store {get;private set;}
  public double Scale {get;private set;}
@@ -25,7 +24,7 @@ public sealed class FenceService {
  readonly DispatcherTimer refreshTimer=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(350)};
  readonly DispatcherTimer health=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(2)};
  List<DesktopEntry> desktop=new List<DesktopEntry>();
- bool started,stopping,takeoverApplied,pageIconsApplied;
+ bool started,stopping,takeoverApplied,pagesOwnIcons;
  public int Remounts {get;private set;}
  ShelfService shelf;
  public ShelfService Shelf {
@@ -65,7 +64,8 @@ public sealed class FenceService {
  }
  public void Say(string message){var h=Status;if(h!=null)h(message);}
  void Raise(){var h=Changed;if(h!=null)h();}
- public IList<FenceView> Views {get {return views.Values.ToList();}}
+ // Reveal and edit enumerate cards on the current page. View(id) can still edit an off-page card.
+ public IList<FenceView> Views {get {return PageHidden?new List<FenceView>():views.Values.ToList();}}
  public FenceView View(string id){FenceView v;return views.TryGetValue(id,out v)?v:null;}
 
  // ---- Palette per display (from its wallpaper; see WallpaperPalette)
@@ -84,13 +84,12 @@ public sealed class FenceService {
  // ---- Page visibility and the legacy standalone clean mode used by diagnostics.
  public bool PageHidden {get;private set;}
  public event Action FlipRequested;
+ internal void UsePageIcons(){pagesOwnIcons=true;}
  public void SetPageHidden(bool hidden){
   if(PageHidden==hidden)return;
-  PageHidden=hidden;pageIconsApplied=false;
+  PageHidden=hidden;
   if(!started)return;
-  foreach(var v in views.Values)Place(v);
-  ApplyTakeover();
-  Raise();
+  foreach(var v in views.Values)v.Window.SetPageVisible(!hidden&&!Clean);
  }
  public bool Clean {get;private set;}
  bool cleanHidIcons;
@@ -180,7 +179,7 @@ public sealed class FenceService {
  void ApplyTakeover(){
   bool want=Store.Takeover;
   if(want&&Store.Other==null){var o=NewFence("other","其他",null);o.Collapsed=false;Store.Fences.Add(o);Save();}
-  if(PageHidden){if(!pageIconsApplied)pageIconsApplied=DesktopIcons.SetVisible(true);takeoverApplied=false;return;}
+  if(pagesOwnIcons)return;
   if(want&&!takeoverApplied){if(DesktopIcons.SetVisible(false))takeoverApplied=true;}
   else if(!want&&takeoverApplied){if(Clean)cleanHidIcons=true;else DesktopIcons.Restore();takeoverApplied=false;}
  }
@@ -195,8 +194,12 @@ public sealed class FenceService {
  }
  void Place(FenceView v){
   var b=Bounds(v.Config);
-  if(b.IsEmpty||Clean||PageHidden){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}// the card is off-page or its display is disconnected
-  try{if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();if(!v.Window.Revealed)v.Mount(b);}catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
+  if(b.IsEmpty||Clean){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}
+  try{
+   v.Window.SetPageVisible(!PageHidden);
+   if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();
+   if(!v.Window.Revealed)v.Mount(b);
+  }catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
  }
 
  // ---- Geometry: config stores pixels relative to its display.
@@ -424,7 +427,7 @@ public sealed class FenceService {
  // ---- Health: Explorer restarts destroy our child windows (their parent goes away).
  public void WindowLost(FenceView v){if(!stopping)dispatcher.BeginInvoke(new Action(Health));}
  // A new Explorer shows its icons again: leave clean mode so fences and icons agree.
- public void ShellRestarted(){takeoverApplied=false;pageIconsApplied=false;if(Clean){Clean=false;cleanHidIcons=false;Raise();}dispatcher.BeginInvoke(new Action(Health));}
+ public void ShellRestarted(){takeoverApplied=false;if(Clean){Clean=false;cleanHidIcons=false;Raise();}dispatcher.BeginInvoke(new Action(Health));}
  public void DisplaysChanged(){if(started)dispatcher.BeginInvoke(new Action(delegate{foreach(var v in views.Values)Place(v);}));}
  void Health(){
   if(!started||stopping)return;
@@ -433,11 +436,13 @@ public sealed class FenceService {
    if(v.Removed)continue;
    try{
     if(v.Window.IsClosed){v.Recreate();Place(v);remounted=true;continue;}
-    if(!v.Window.Revealed&&v.Window.IsVisible&&!DesktopHost.IsAboveIcons(v.Window.Handle)){Place(v);remounted=true;}
+    if(!Clean&&!v.Window.Healthy&&!Bounds(v.Config).IsEmpty){
+     Place(v);remounted=true;
+    }
    }catch{}// Explorer still starting; the next tick retries.
   }
   if(remounted)++Remounts;
-  if(PageHidden){ApplyTakeover();return;}
+  if(pagesOwnIcons)return;
   if(Store.Takeover&&(remounted||!takeoverApplied)){takeoverApplied=false;ApplyTakeover();}
  }
 }

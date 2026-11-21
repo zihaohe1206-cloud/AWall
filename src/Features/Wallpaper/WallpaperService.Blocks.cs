@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace AWall {
@@ -45,6 +46,8 @@ public partial class WallpaperService {
   // Invalidate work that may already have captured the previous page. A wallpaper transition can
   // replace the static entries, so collect them after it commits.
   foreach(var state in statics.Values.Where(s=>s.Busy))state.Dirty=true;
+  // Let the current dispatcher turn present the page before starting a static compose.
+  await Dispatcher.Yield(DispatcherPriority.Background);
   while(!exiting&&version==blocksPageVersion&&Loading)await Task.Delay(25);
   if(!exiting&&version==blocksPageVersion){
    var refresh=statics.ToArray().Where(p=>blocks!=null&&(blocks.On(p.Key).Count>0||p.Value.Dirty))
@@ -53,12 +56,14 @@ public partial class WallpaperService {
   }else await Task.WhenAll(applyLive);
  }
  async Task ApplyPageBlocks(Player p,bool hidden){
-  string json=BlocksJson(p.Monitor.DeviceName);
-  p.Scene.SetBlocks(json);
+  // Keep the blocks loaded and only hide them: showing them again is then instant (no iframe reloads).
+  string json=blocks==null?"[]":blocks.JsonFor(p.Monitor.DeviceName);
+  p.Scene.BlocksHidden=hidden;
+  bool changed=p.Scene.BlocksJson!=json;
+  if(changed)p.Scene.SetBlocks(json);
   if(!p.Ready)return;
-  // SetBlocks also stores the list for future navigations. Await this update on the current document.
-  await p.Scene.Eval("window.__awallBlocks && window.__awallBlocks("+json+")");
-  if(!hidden&&json!="[]"&&players.Contains(p))await p.Scene.BlocksReady(4000);
+  await p.Scene.Eval("window.__awallBlocksHidden && window.__awallBlocksHidden("+(hidden?"true":"false")+")");
+  if(changed&&!hidden&&json!="[]"&&players.Contains(p))await p.Scene.BlocksReady(4000);
  }
  async Task RefreshPageStatic(string device,StaticDisplay state,int version){
   state.IntervalSeconds=RefreshSecondsFor(state.Item,device);

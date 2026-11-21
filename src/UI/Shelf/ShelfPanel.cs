@@ -20,7 +20,7 @@ public sealed class ShelfPanel : Window {
  public const string DragFormat="AWall.ShelfItem";
  readonly ShelfService shelf;
  readonly TextBox search;readonly TextBlock placeholder;
- readonly StackPanel tabs,body;readonly ScrollViewer scroll;readonly Border root;
+ readonly StackPanel tabs,body;readonly ScrollViewer scroll;readonly Border root;readonly LiveGlass glass;
  readonly Dictionary<string,Border> tabButtons=new Dictionary<string,Border>();
  readonly DispatcherTimer searchTimer=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(120)};
  string category="apps";
@@ -57,8 +57,9 @@ public sealed class ShelfPanel : Window {
   var layout=new Grid();
   for(int i=0;i<3;i++)layout.RowDefinitions.Add(new RowDefinition(){Height=i<2?GridLength.Auto:new GridLength(1,GridUnitType.Star)});
   Grid.SetRow(tabRow,1);Grid.SetRow(scroll,2);layout.Children.Add(searchBox);layout.Children.Add(tabRow);layout.Children.Add(scroll);
-  root=new Border(){CornerRadius=new CornerRadius(20),Background=Glass.Surface(),BorderBrush=Glass.B(Glass.Edge),BorderThickness=new Thickness(1),Child=layout};
-  Content=root;
+  root=new Border(){CornerRadius=new CornerRadius(22),Background=Brushes.Transparent,Child=layout};
+  glass=new LiveGlass(this,22,delegate{return DesktopLook.PanelClarity;},4,root);
+  Content=glass.Host;
 
   SourceInitialized+=delegate{Handle=new WindowInteropHelper(this).Handle;Glass.ToolWindow(Handle,false);};
   SizeChanged+=delegate{RoundWindow();};
@@ -68,7 +69,7 @@ public sealed class ShelfPanel : Window {
   shelf.Changed+=delegate{if(IsVisible)Rebuild();};
   Paint();
  }
- void RoundWindow(){if(Handle==IntPtr.Zero)return;double s=Glass.Scale;Glass.Round(Handle,(int)Math.Round(ActualWidth*s),(int)Math.Round(ActualHeight*s),(int)Math.Round(20*s));}
+ void RoundWindow(){if(Handle==IntPtr.Zero)return;double s=Glass.Scale;Glass.Round(Handle,(int)Math.Round(ActualWidth*s),(int)Math.Round(ActualHeight*s),(int)Math.Round(22*s));}
 
  // ---- Open / close
  DateTime hiddenAt=DateTime.MinValue;

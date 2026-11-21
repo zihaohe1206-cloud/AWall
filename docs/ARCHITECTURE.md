@@ -249,7 +249,7 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `rotation.set` | `[on=on\|off] [minutes=5\|15\|30\|60\|180] [order=sequential\|random]` | 轮播设置 |
 | `autostart.set` | `on=on\|off` | 开机自动启动 |
 | `system-wallpaper.set` | `file=<图片> [display=all\|1..n]` | 静态档：任意位置的图片设为 Windows 系统壁纸，AWall 不参与渲染；其他屏不变 |
-| `desktop.icons` | `[visible=on\|off]` | 显示 / 隐藏系统桌面图标，不带参数时切换；托盘菜单同名项调用它 |
+| `desktop.icons` | `[visible=on\|off]` | 显示图标时切到 Windows 页，隐藏图标时切到 AWall 页，无参数时翻页；托盘同名项也使用此命令 |
 | `fence.list` / `fence.refresh` | | 列出分区（含外观和收纳来源）/ 重新读取桌面 |
 | `fence.add` | `kind=rule preset=<预设>`、`kind=rule title= [ext=] [keywords=] [days=]`、`kind=free [title=]`、`kind=folder folder= [title=]` 或 `kind=shelf category=apps\|media\|files [group=] [title=]`，都可加 `[display=1..n]` | 新建分区；预设见 `fence.add` 的用法说明 |
 | `fence.remove` / `fence.set` | `id=`；`set` 可改 `title` `collapsed` `x` `y` `width` `height` | 删除（文件不动）/ 修改分区 |
@@ -264,7 +264,8 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `media.control` | `action=toggle或next或previous` | 请求当前系统媒体会话执行播放控制 |
 | `data.list` | | 列出数据频道：是否在采集、推送次数、当前值（`theme` 按显示器列出） |
 | `data.get` | `channel=<频道> [display=1..n]` | 读取一个频道的当前值 |
-| `desktop.page` | `[page=awall\|windows]` | 切换并返回当前桌面页，无参数时翻页 |
+| `desktop.page` | `[page=awall\|windows]` | 切换桌面页，无参数时翻页，返回当前页、`taskbarHidden` 和 `iconsHidden` |
+| `desktop.taskbar` | `[on=on\|off]` | 查看或设置 AWall 页是否隐藏任务栏，默认开启，Windows 页显示任务栏 |
 | `desktop.clean` | `[on=on\|off]` | 兼容别名，`on` 切到 Windows 页，`off` 切到 AWall 页，无参数时翻页 |
 | `desktop.double-click` | `on=on\|off` | 双击桌面空白处切换页面，默认开启 |
 | `desktop.corner-flip` | `on=on\|off` | 四角长按拖动翻页，默认开启 |

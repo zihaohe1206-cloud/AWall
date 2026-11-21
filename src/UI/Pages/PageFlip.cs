@@ -21,7 +21,9 @@ namespace AWall {
 //      the fold line as the page's back, the other page blurred underneath;
 //   5. on release, finish or fall back with a short animation, then remove the cover (cancel switches back).
 public sealed class PageFlip {
- const double Amplify=2.0; // the fold follows the pointer at twice its distance, so half a screen turns the page
+ // The fold moves faster than the pointer: dragging DesktopLook.FlipDistance of the screen diagonal brings the
+ // fold to the middle of the page, which is enough to turn it (主窗口 > 桌面设置 > 翻页拖动距离).
+ double amplify=1/0.15;
  readonly DesktopPages pages;
  Window cover;Canvas canvas;Image backImage,frontImage,flapImage;Canvas flap;System.Windows.Shapes.Rectangle flapShade;BlurEffect blur;
  System.Drawing.Rectangle bounds;double scale,W,H,diag;Point corner,pointer,effective;Vector direction;
@@ -43,7 +45,7 @@ public sealed class PageFlip {
   if(Busy)return;
   try{
    Busy=true;released=false;backReady=false;
-   bounds=screen.Bounds;scale=Glass.Scale;W=bounds.Width/scale;H=bounds.Height/scale;diag=Math.Sqrt(W*W+H*H);
+   amplify=1/DesktopLook.FlipDistance;bounds=screen.Bounds;scale=Glass.Scale;W=bounds.Width/scale;H=bounds.Height/scale;diag=Math.Sqrt(W*W+H*H);
    corner=new Point(cornerName=="tr"||cornerName=="br"?W:0,cornerName=="bl"||cornerName=="br"?H:0);
    var front=ScreenCapture.Capture(bounds);
    BuildCover(front);
@@ -81,7 +83,7 @@ public sealed class PageFlip {
  // ---- Geometry
  Point Effective(Point p){
   var inward=new Vector(W/2-corner.X,H/2-corner.Y);inward.Normalize();
-  var v=(p-corner)*Amplify;
+  var v=(p-corner)*amplify;
   if(Vector.Multiply(v,inward)<1)v=inward;// pointing outwards: barely lifted
   return corner+v;
  }
@@ -130,7 +132,7 @@ public sealed class PageFlip {
   if(!Busy||released)return;released=true;
   if(cover==null){Finish();return;}
   pointer=ToPage(at);var eff=Effective(pointer);
-  bool commit=(eff-corner).Length>=diag*0.9;
+  bool commit=(eff-corner).Length>=diag;
   var u=(eff-corner).Length<0.5?new Vector(W/2-corner.X,H/2-corner.Y):(eff-corner);u.Normalize();
   double from=(eff-corner).Length,to=commit?2.05*diag:0;
   Animate(from,to,u,commit?340:240,delegate{if(commit)Complete();else Cancel();});

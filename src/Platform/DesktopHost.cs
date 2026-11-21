@@ -121,7 +121,8 @@ public static class DesktopHost {
  public static IntPtr IconList(){return FindWindowEx(DefView(),IntPtr.Zero,"SysListView32",null);}
  public static bool IsAboveIcons(IntPtr hwnd){return hwnd!=IntPtr.Zero&&IsWindow(hwnd)&&IsHealthy(worker)&&GetParent(hwnd)==defView;}
  // bounds: screen pixels. Interactive: no WS_EX_TRANSPARENT, so clicks reach the block.
- public static void AttachAboveIcons(IntPtr hwnd,System.Drawing.Rectangle bounds){
+ public static void AttachAboveIcons(IntPtr hwnd,System.Drawing.Rectangle bounds){AttachAboveIcons(hwnd,bounds,true);}
+ internal static void AttachAboveIcons(IntPtr hwnd,System.Drawing.Rectangle bounds,bool visible){
   if(hwnd==IntPtr.Zero||!IsWindow(hwnd))throw new InvalidOperationException("块窗口已销毁，无法挂载。");
   var view=DefView();
   if((GetLong(hwnd,ExtendedStyle).ToInt64()&Topmost)!=0)SetWindowPos(hwnd,NotTopmost,0,0,0,0,NoMove|NoSize|NoActivatePosition);
@@ -135,8 +136,9 @@ public static class DesktopHost {
   var origin=new Point(){X=bounds.Left,Y=bounds.Top};
   SetLastError(0);int offset=MapWindowPoints(IntPtr.Zero,view,ref origin,1);
   if(offset==0&&Marshal.GetLastWin32Error()!=0)throw Failure("块坐标映射失败");
-  // HWND_TOP among DefView's children: above SysListView32. 0x40 = SWP_SHOWWINDOW.
-  if(!SetWindowPos(hwnd,IntPtr.Zero,origin.X,origin.Y,bounds.Width,bounds.Height,NoActivatePosition|FrameChanged|0x40))throw Failure("块窗口定位失败");
+  // HWND_TOP among DefView's children: above SysListView32.
+  const uint ShowWindow=0x40, HideWindow=0x80;
+  if(!SetWindowPos(hwnd,IntPtr.Zero,origin.X,origin.Y,bounds.Width,bounds.Height,NoActivatePosition|FrameChanged|(visible?ShowWindow:HideWindow)))throw Failure("块窗口定位失败");
   Log("attach-above-icons hwnd="+hwnd+" defview="+view+" x="+origin.X+" y="+origin.Y+" width="+bounds.Width+" height="+bounds.Height);
  }
  // "揭开": take a block out of DefView and put it above every window (topmost popup) at the same screen place.

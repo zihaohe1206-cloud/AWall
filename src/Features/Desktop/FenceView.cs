@@ -50,7 +50,7 @@ public sealed class FenceView {
  public BlockWindow Window {get;private set;}
  readonly FenceService service;
  readonly Border root;readonly TextBlock title,count,chevron,hint;Panel wrap;readonly ScrollViewer scroll;readonly Border grip;readonly Grid titleBar;
- readonly Grid frame;Image backdrop;string styleKey;
+ readonly Grid frame;Image backdrop;Border sheen;string styleKey;
  readonly Dictionary<string,Border> tiles=new Dictionary<string,Border>();
  readonly HashSet<string> selection=new HashSet<string>();
  List<DesktopEntry> entries=new List<DesktopEntry>();
@@ -127,11 +127,19 @@ public sealed class FenceView {
  }
  void ApplyOpacity(){
   double o=CardOpacity;
-  if(o>=0.999){if(backdrop!=null){frame.Children.Remove(backdrop);backdrop=null;}root.Background=Back;frame.Background=Back;return;}
+  if(o>=0.999){if(backdrop!=null){frame.Children.Remove(backdrop);backdrop=null;}if(sheen!=null){frame.Children.Remove(sheen);sheen=null;}root.Background=Back;root.BorderBrush=Line;frame.Background=Back;return;}
   if(backdrop==null){
    backdrop=new Image(){Stretch=Stretch.Fill,Effect=new System.Windows.Media.Effects.BlurEffect(){Radius=22,KernelType=System.Windows.Media.Effects.KernelType.Gaussian},Margin=new Thickness(-24),IsHitTestVisible=false};
    frame.Children.Insert(0,backdrop);UpdateBackdrop(false);
+   // Glass: a soft light from the top and a bright rim.
+   var light=new LinearGradientBrush(){StartPoint=new Point(0,0),EndPoint=new Point(0,1)};
+   light.GradientStops.Add(new GradientStop(Color.FromArgb(0x26,0xFF,0xFF,0xFF),0));light.GradientStops.Add(new GradientStop(Color.FromArgb(0,0xFF,0xFF,0xFF),0.55));
+   sheen=new Border(){Background=light,IsHitTestVisible=false};frame.Children.Insert(1,sheen);
   }
+  ((System.Windows.Media.Effects.BlurEffect)backdrop.Effect).Radius=Math.Max(8,DesktopLook.BlurRadius*0.8);
+  var rim=new LinearGradientBrush(){StartPoint=new Point(0,0),EndPoint=new Point(0,1)};
+  rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x66,0xFF,0xFF,0xFF),0));rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x14,0xFF,0xFF,0xFF),1));
+  root.BorderBrush=rim;
   var c=Back.Color;var tint=new SolidColorBrush(Color.FromArgb((byte)Math.Round(255*o),c.R,c.G,c.B));
   root.Background=tint;frame.Background=Back;
  }

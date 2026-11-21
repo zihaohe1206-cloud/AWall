@@ -31,7 +31,7 @@ public partial class MainWindow {
    if(fences.Store==null)return CommandResult.Fail("桌面分区尚未启动。");
    var list=fences.Store.Fences.Select(f=>{var v=fences.View(f.Id);return new Dictionary<string,object>{
     {"id",f.Id},{"kind",f.Kind},{"title",f.Title},{"display",f.Display},{"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},
-    {"enabled",f.Enabled},{"collapsed",f.Collapsed},{"shown",v!=null&&v.Window.IsVisible},{"count",v==null?0:v.Entries.Count},{"rule",f.Kind=="rule"?f.Rule.Describe():null},{"folder",f.Folder},
+    {"enabled",f.Enabled},{"collapsed",f.Collapsed},{"shown",v!=null&&DesktopHost.IsVisible(v.Window.Handle)},{"count",v==null?0:v.Entries.Count},{"rule",f.Kind=="rule"?f.Rule.Describe():null},{"folder",f.Folder},
     {"shelfCategory",f.ShelfCategory},{"shelfGroup",f.ShelfGroup},{"style",FenceStore.StyleData(f.Style)}};}).ToList();
    return CommandResult.Success(list.Count+" 个分区"+(fences.Store.Takeover&&!fences.PageHidden?"（已接管桌面图标）":"")+(fences.Store.Unlocked?"，布局已解锁":""),list);
   });
