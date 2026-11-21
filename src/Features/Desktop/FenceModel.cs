@@ -9,7 +9,8 @@ namespace AWall {
 // Fences (分区): AboveIcons blocks that show desktop items. They are views only; AWall never moves a
 // desktop file to put it in a fence (docs/ARCHITECTURE.md "不接管资源管理器").
 //   rule   - desktop items matching extensions / keywords / age
-//   folder - live mirror of any folder (the only kind that shows files outside the desktop)
+//   folder - live mirror of any folder
+//   shelf  - entries from a shelf category or group
 //   free   - desktop items the user dragged in, in the user's order
 //   other  - everything on the desktop no rule / free fence took; exists while desktop takeover is on
 public sealed class FenceRule {
@@ -49,8 +50,23 @@ public sealed class FenceRule {
  public static string PresetTitle(string id){string t;FenceRule r;return TryPreset(id,out t,out r)?t:id;}
 }
 
+public sealed class FenceStyle {
+ public string Color;
+ public double Opacity=1.0;
+ public int IconSize=40;
+ public string Layout="grid";
+ public bool ShowTitle=true;
+
+ internal bool IsValid(){
+  return (Color==null||System.Text.RegularExpressions.Regex.IsMatch(Color,@"\A#[0-9a-fA-F]{6}\z"))&&
+   Opacity>=0.2&&Opacity<=1.0&&new[]{32,40,56,72}.Contains(IconSize)&&(Layout=="grid"||Layout=="list");
+ }
+}
+
 public sealed class FenceConfig {
  public string Id,Kind,Title,Display,Folder;
+ public string ShelfCategory,ShelfGroup;
+ public FenceStyle Style=new FenceStyle();
  public int X,Y,Width,Height; // pixels relative to the display's top-left corner; Height is the expanded height
  public bool Enabled=true;
  public bool Collapsed;
@@ -62,7 +78,8 @@ public sealed class FenceConfig {
 public sealed class FenceStore {
  public List<FenceConfig> Fences=new List<FenceConfig>();
  public bool Unlocked; // layout editing allowed (move / resize); locked by default
- public bool DoubleClickHide=true; // double-click on empty desktop hides icons and fences
+ public bool DoubleClickHide=true; // double-click on empty desktop flips the page
+ public bool CornerFlip=true;
  public bool ExplorerMenu=true; // "编辑桌面（AWall）" in Explorer's desktop right-click menu
  public string Path;
  public FenceConfig Find(string id){return Fences.FirstOrDefault(x=>String.Equals(x.Id,id,StringComparison.OrdinalIgnoreCase));}
@@ -78,13 +95,16 @@ public sealed class FenceStore {
    if(j==null)return store;
    object v;store.Unlocked=j.TryGetValue("unlocked",out v)&&v is bool&&(bool)v;
    if(j.TryGetValue("doubleClickHide",out v)&&v is bool)store.DoubleClickHide=(bool)v;
+   if(j.TryGetValue("cornerFlip",out v)&&v is bool)store.CornerFlip=(bool)v;
    if(j.TryGetValue("explorerMenu",out v)&&v is bool)store.ExplorerMenu=(bool)v;
    var list=j.TryGetValue("fences",out v)?v as ArrayList:null;
    if(list!=null)foreach(var o in list){
     var d=o as Dictionary<string,object>;if(d==null)continue;
     var f=new FenceConfig(){Id=Str(d,"id"),Kind=(Str(d,"kind")??"").ToLowerInvariant(),Title=Str(d,"title"),Display=Str(d,"display"),Folder=Str(d,"folder"),
      X=Int(d,"x"),Y=Int(d,"y"),Width=Int(d,"width"),Height=Int(d,"height"),Collapsed=d.TryGetValue("collapsed",out v)&&v is bool&&(bool)v};
-    if(String.IsNullOrEmpty(f.Id)||!new[]{"rule","folder","free","other"}.Contains(f.Kind)||store.Find(f.Id)!=null)continue;
+    f.ShelfCategory=Str(d,"shelfCategory");f.ShelfGroup=Str(d,"shelfGroup");
+    f.Style=ReadStyle(d.TryGetValue("style",out v)?v as Dictionary<string,object>:null);
+    if(String.IsNullOrEmpty(f.Id)||!new[]{"rule","folder","free","other","shelf"}.Contains(f.Kind)||store.Find(f.Id)!=null)continue;
     if(f.Kind=="other"&&store.Other!=null)continue;
     if(d.TryGetValue("enabled",out v)&&v is bool)f.Enabled=(bool)v;
     f.Items=Strings(d,"items");
@@ -99,12 +119,30 @@ public sealed class FenceStore {
   if(String.IsNullOrEmpty(Path))return;
   var list=Fences.Select(f=>new Dictionary<string,object>{
    {"id",f.Id},{"kind",f.Kind},{"title",f.Title},{"display",f.Display},{"folder",f.Folder},
+   {"shelfCategory",f.ShelfCategory},{"shelfGroup",f.ShelfGroup},{"style",StyleData(f.Style)},
    {"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},{"collapsed",f.Collapsed},{"enabled",f.Enabled},{"items",f.Items},
    {"rule",new Dictionary<string,object>{{"ext",f.Rule.Extensions},{"keywords",f.Rule.Keywords},{"days",f.Rule.Days}}}}).ToList();
   Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
   string temp=Path+".tmp";
-  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"unlocked",Unlocked},{"doubleClickHide",DoubleClickHide},{"explorerMenu",ExplorerMenu},{"fences",list}}));
+  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"unlocked",Unlocked},{"doubleClickHide",DoubleClickHide},{"cornerFlip",CornerFlip},{"explorerMenu",ExplorerMenu},{"fences",list}}));
   if(File.Exists(Path))File.Replace(temp,Path,null);else File.Move(temp,Path);
+ }
+ internal static Dictionary<string,object> StyleData(FenceStyle style){
+  style=style??new FenceStyle();
+  return new Dictionary<string,object>{{"color",style.Color},{"opacity",style.Opacity},{"iconSize",style.IconSize},{"layout",style.Layout},{"showTitle",style.ShowTitle}};
+ }
+ static FenceStyle ReadStyle(Dictionary<string,object> d){
+  var style=new FenceStyle();
+  if(d==null)return style;
+  var color=Str(d,"color");
+  if(color!=null&&System.Text.RegularExpressions.Regex.IsMatch(color,@"\A#[0-9a-fA-F]{6}\z"))style.Color=color;
+  object v;double opacity;
+  if(d.TryGetValue("opacity",out v)&&v!=null&&Double.TryParse(Convert.ToString(v,System.Globalization.CultureInfo.InvariantCulture),
+   System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out opacity)&&opacity>=0.2&&opacity<=1.0)style.Opacity=opacity;
+  int icon=Int(d,"iconSize");if(new[]{32,40,56,72}.Contains(icon))style.IconSize=icon;
+  if(Str(d,"layout")=="list")style.Layout="list";
+  if(d.TryGetValue("showTitle",out v)&&v is bool)style.ShowTitle=(bool)v;
+  return style;
  }
  static string Str(Dictionary<string,object> d,string k){object v;return d.TryGetValue(k,out v)&&v!=null?Convert.ToString(v):null;}
  static int Int(Dictionary<string,object> d,string k){object v;try{return d.TryGetValue(k,out v)&&v!=null?Convert.ToInt32(v):0;}catch{return 0;}}
@@ -116,7 +154,7 @@ public sealed class FenceStore {
   var result=new Dictionary<string,List<DesktopEntry>>(StringComparer.OrdinalIgnoreCase);
   var taken=new HashSet<string>();var byKey=new Dictionary<string,DesktopEntry>();
   foreach(var e in desktop)if(!byKey.ContainsKey(e.Key))byKey[e.Key]=e;
-  foreach(var f in fences)if(f.Kind!="folder")result[f.Id]=new List<DesktopEntry>();
+  foreach(var f in fences)if(f.Kind!="folder"&&f.Kind!="shelf")result[f.Id]=new List<DesktopEntry>();
   foreach(var f in fences.Where(x=>x.Enabled&&x.Kind=="free"))foreach(var path in f.Items){
    DesktopEntry e;if(byKey.TryGetValue(path.ToLowerInvariant(),out e)&&taken.Add(e.Key))result[f.Id].Add(e);
   }

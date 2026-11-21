@@ -22,6 +22,7 @@ public sealed class DesktopEditor {
  readonly List<EditSurface> surfaces=new List<EditSurface>();
  bool minimized;
  public bool Active {get;private set;}
+ internal Action ShowAWallPage;
  public event Action<string> Status;
  public event Action Changed;
  public double Scale {get {return blocks.Scale;}}
@@ -39,13 +40,13 @@ public sealed class DesktopEditor {
   try{var type=Type.GetTypeFromProgID("Shell.Application");object shell=Activator.CreateInstance(type);
    try{type.InvokeMember(verb,BindingFlags.InvokeMethod,null,shell,null);}finally{Marshal.ReleaseComObject(shell);}}catch{}
  }
- [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
  // A full-screen app (game, presentation, video) cannot be minimized away and the surfaces would cover it.
- public static bool FullScreenAppRunning {get {int s;return SHQueryUserNotificationState(out s)==0&&(s==2||s==3||s==4);}}
+ public static bool FullScreenAppRunning {get {return Native.FullScreenAppRunning;}}
  // False when edit mode cannot start now (see FullScreenAppRunning).
  public bool Enter(bool minimizeWindows){
   if(Active)return true;
   if(minimizeWindows&&FullScreenAppRunning){Say("有全屏程序在运行（游戏、演示或全屏视频），请先退出全屏再编辑桌面。");return false;}
+  if(ShowAWallPage!=null)ShowAWallPage();
   Active=true;
   if(fences.Clean)fences.SetClean(false);
   if(minimizeWindows){Shell("MinimizeAll");minimized=true;}

@@ -89,7 +89,6 @@ public sealed class SceneService {
       Name = name,
       SystemWallpapers = backgrounds,
       Paused = wallpaper.Paused,
-      Clean = fences.Clean,
       Unlocked = fences.Store.Unlocked,
       Wallpapers = wallpaper.Layout
                        .Select(p => new SavedScreen { Device = p.Key, Title = p.Value.Title, File = p.Value.File,
@@ -167,7 +166,7 @@ public sealed class SceneService {
       }
     }
     blocks.ReplacePlacements(scene.Blocks);
-    fences.ReplaceLayout(scene.Fences, scene.Unlocked, scene.Clean);
+    fences.ReplaceLayout(scene.Fences, scene.Unlocked);
     wallpaper.RestoreRotation(scene.Rotation);
     wallpaper.SetPaused(scene.Paused);
   }

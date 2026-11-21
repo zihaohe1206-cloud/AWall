@@ -14,22 +14,61 @@ namespace AWall {
 // Static displays with changing blocks (a clock) are re-rendered every minute, aligned to the minute.
 public partial class WallpaperService {
  BlockService blocks;
+ bool blocksHidden;
+ int blocksPageVersion;
  public BlockService Blocks {
   get {return blocks;}
   set {
    if(blocks!=null){blocks.Changed-=BlocksChanged;blocks.Previewed-=BlocksPreviewed;}
    blocks=value;
    if(value==null)Player.BlocksFor=null;
-   else{Player.BlocksFor=delegate(Forms.Screen s){return value.JsonFor(s.DeviceName);};value.Changed+=BlocksChanged;value.Previewed+=BlocksPreviewed;}
+   else{Player.BlocksFor=delegate(Forms.Screen s){return BlocksJson(s.DeviceName);};value.Changed+=BlocksChanged;value.Previewed+=BlocksPreviewed;}
   }
  }
- bool HasBlocks(string device){return blocks!=null&&blocks.On(device).Count>0;}
+ bool HasBlocks(string device){return !blocksHidden&&blocks!=null&&blocks.On(device).Count>0;}
+ string BlocksJson(string device){return blocksHidden||blocks==null?"[]":blocks.JsonFor(device);}
  void PushBlocks(string device,bool updateData=false){
   foreach(var p in players.Concat(previousPlayers).Concat(standbys.Values).ToList()){
    if(p.IsClosed||p.Monitor==null||(device!=null&&p.Monitor.DeviceName!=device))continue;
    if(updateData && hub!=null)p.Scene.SetAllData(hub.LiveSnapshot(p.Monitor.DeviceName,ChannelsFor(p)));
-   p.Scene.SetBlocks(blocks==null?"[]":blocks.JsonFor(p.Monitor.DeviceName));
+   p.Scene.SetBlocks(BlocksJson(p.Monitor.DeviceName));
   }
+ }
+ public async Task SetBlocksHidden(bool hidden){
+  dispatcher.VerifyAccess();
+  blocksHidden=hidden;
+  int version=++blocksPageVersion;
+  var live=players.Concat(previousPlayers).Concat(standbys.Values).Distinct()
+   .Where(p=>!p.IsClosed&&p.Monitor!=null&&p.Scene.SupportsBlocks).ToArray();
+  var applyLive=live.Select(p=>ApplyPageBlocks(p,hidden)).ToArray();
+
+  // Invalidate work that may already have captured the previous page. A wallpaper transition can
+  // replace the static entries, so collect them after it commits.
+  foreach(var state in statics.Values.Where(s=>s.Busy))state.Dirty=true;
+  while(!exiting&&version==blocksPageVersion&&Loading)await Task.Delay(25);
+  if(!exiting&&version==blocksPageVersion){
+   var refresh=statics.ToArray().Where(p=>blocks!=null&&(blocks.On(p.Key).Count>0||p.Value.Dirty))
+    .Select(p=>RefreshPageStatic(p.Key,p.Value,version));
+   await Task.WhenAll(applyLive.Concat(refresh));
+  }else await Task.WhenAll(applyLive);
+ }
+ async Task ApplyPageBlocks(Player p,bool hidden){
+  string json=BlocksJson(p.Monitor.DeviceName);
+  p.Scene.SetBlocks(json);
+  if(!p.Ready)return;
+  // SetBlocks also stores the list for future navigations. Await this update on the current document.
+  await p.Scene.Eval("window.__awallBlocks && window.__awallBlocks("+json+")");
+  if(!hidden&&json!="[]"&&players.Contains(p))await p.Scene.BlocksReady(4000);
+ }
+ async Task RefreshPageStatic(string device,StaticDisplay state,int version){
+  state.IntervalSeconds=RefreshSecondsFor(state.Item,device);
+  do{
+   state.Dirty=true;
+   while(state.Busy&&version==blocksPageVersion&&!exiting)await Task.Delay(25);
+   StaticDisplay current;
+   if(version!=blocksPageVersion||exiting||!statics.TryGetValue(device,out current)||state!=current)return;
+   await RefreshStatic(device,state,true);
+  }while(state.Dirty&&version==blocksPageVersion&&!exiting);
  }
  void BlocksPreviewed(string device){dispatcher.BeginInvoke(new Action(delegate{PushBlocks(device);}));}
  void BlocksChanged(string device){
@@ -45,13 +84,13 @@ public partial class WallpaperService {
   }));
  }
  int RefreshSecondsFor(Item item,string device){
-  int a=RefreshSeconds(item),b=blocks==null?0:blocks.RefreshSeconds(device);
+  int a=RefreshSeconds(item),b=blocksHidden||blocks==null?0:blocks.RefreshSeconds(device);
   return a==0?b:b==0?a:Math.Min(a,b);
  }
  // Block-driven refreshes land just after the minute turns, so a clock is never a minute behind for long.
  DateTime NextRefresh(StaticDisplay s,string device){
   var now=DateTime.UtcNow;int seconds=Math.Max(PresentPolicy.MinSnapshotSeconds,s.IntervalSeconds);
-  if(blocks!=null&&blocks.RefreshSeconds(device)==PresentPolicy.MinSnapshotSeconds&&seconds==PresentPolicy.MinSnapshotSeconds){
+  if(!blocksHidden&&blocks!=null&&blocks.RefreshSeconds(device)==PresentPolicy.MinSnapshotSeconds&&seconds==PresentPolicy.MinSnapshotSeconds){
    var local=DateTime.Now;var next=local.AddSeconds(60-local.Second).AddMilliseconds(-local.Millisecond).AddSeconds(1);
    return now.Add(next-local);
   }

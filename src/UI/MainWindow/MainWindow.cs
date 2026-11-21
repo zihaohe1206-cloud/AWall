@@ -253,6 +253,6 @@ public partial class MainWindow : Window {
   if(tray!=null)tray.Text=Shorten("AWall · "+text,63);
  }
  void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();System.IO.File.AppendAllText(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}
- void Exit(){exiting=true;if(scenes!=null)scenes.Stop();if(reveal!=null)reveal.Dispose();fences.Stop();shelf.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
+ void Exit(){exiting=true;StopFrontend();if(scenes!=null)scenes.Stop();if(corners!=null)corners.Dispose();if(reveal!=null)reveal.Dispose();fences.Stop();shelf.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
 }
 }

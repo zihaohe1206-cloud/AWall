@@ -39,6 +39,8 @@ public static class Native {
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
  [StructLayout(LayoutKind.Sequential)] public struct WindowPos { public IntPtr Window,After; public int X,Y,Width,Height; public uint Flags; }
+ [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+ public static bool FullScreenAppRunning {get {int state;return SHQueryUserNotificationState(out state)==0&&(state==2||state==3||state==4);}}
  public static IntPtr DesktopParent() {return DesktopHost.Parent();}
 
 }

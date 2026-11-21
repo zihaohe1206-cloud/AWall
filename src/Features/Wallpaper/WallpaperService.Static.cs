@@ -51,7 +51,7 @@ public partial class WallpaperService {
  // intro animations settle, capture a PNG, close the player. Its WebView2 uses its own profile slot.
  async Task<string> RenderSnapshot(Item item,Forms.Screen screen){
   Directory.CreateDirectory(SnapshotDir);
-  string path=Path.Combine(SnapshotDir,DeviceKey(screen.DeviceName)+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".png");
+  string path=Path.Combine(SnapshotDir,DeviceKey(screen.DeviceName)+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".png");
   var clock=Stopwatch.StartNew();var p=new Player(item,screen);
   try{
    p.Show();
@@ -102,13 +102,14 @@ public partial class WallpaperService {
  void StaticTick(){
   if(statics.Count==0||transitioning||swapping||exiting||manualPause||locked||coveredNow)return;
   var now=DateTime.UtcNow;
-  foreach(var pair in statics.ToArray()){var s=pair.Value;if(!s.Busy&&(s.Dirty||(s.IntervalSeconds>0&&now>=s.Next)))RefreshStatic(pair.Key,s);}
+  foreach(var pair in statics.ToArray()){var s=pair.Value;if(!s.Busy&&(s.Dirty||(s.IntervalSeconds>0&&now>=s.Next)))RefreshStaticInBackground(pair.Key,s);}
  }
  void InvalidateStatic(string device,StaticDisplay state){
   state.Dirty=true;
-  if(!state.Busy&&!manualPause&&!locked&&!coveredNow&&!transitioning&&!swapping&&!exiting)RefreshStatic(device,state);
+  if(!state.Busy&&!manualPause&&!locked&&!coveredNow&&!transitioning&&!swapping&&!exiting)RefreshStaticInBackground(device,state);
  }
- async void RefreshStatic(string device,StaticDisplay s){
+ async void RefreshStaticInBackground(string device,StaticDisplay state){await RefreshStatic(device,state,false);}
+ async Task RefreshStatic(string device,StaticDisplay s,bool reportFailure){
   var screen=Forms.Screen.AllScreens.FirstOrDefault(x=>x.DeviceName==device);if(screen==null)return;
   s.Busy=true;s.Dirty=false;
   try{
@@ -116,7 +117,7 @@ public partial class WallpaperService {
    StaticDisplay current;
    if(exiting||s.Dirty||!statics.TryGetValue(device,out current)||current!=s){if(IsSnapshotFile(image))try{File.Delete(image);}catch{}return;}
    SystemWallpaper.Set(image,screen);s.Image=image;CleanSnapshots(device,image);
-  }catch(Exception e){TransitionLog("snapshot-refresh-failed "+e.Message);Say("网页快照刷新失败："+e.Message);}
+  }catch(Exception e){TransitionLog("snapshot-refresh-failed "+e.Message);Say("网页快照刷新失败："+e.Message);if(reportFailure)throw;}
   finally{s.Busy=false;s.Next=NextRefresh(s,device);}
  }
  // Waits for the static displays of one transition, then lets it finish (or rolls it back).

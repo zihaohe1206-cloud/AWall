@@ -25,8 +25,38 @@ public sealed class FenceService {
  readonly DispatcherTimer refreshTimer=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(350)};
  readonly DispatcherTimer health=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(2)};
  List<DesktopEntry> desktop=new List<DesktopEntry>();
- bool started,stopping,takeoverApplied;
+ bool started,stopping,takeoverApplied,pageIconsApplied;
  public int Remounts {get;private set;}
+ ShelfService shelf;
+ public ShelfService Shelf {
+  get {return shelf;}
+  set {
+   if(shelf==value)return;
+   if(shelf!=null)shelf.Changed-=RefreshShelfCards;
+   shelf=value;
+   if(shelf!=null)shelf.Changed+=RefreshShelfCards;
+   RefreshShelfCards();
+  }
+ }
+ void RefreshShelfCards(){
+  var cards=views.Values.Where(v=>v.Config.Kind=="shelf").ToList();
+  if(cards.Count==0)return;
+  var groups=new Dictionary<string,List<ShelfGroup>>(StringComparer.OrdinalIgnoreCase);
+  foreach(var card in cards)card.SetEntries(ShelfEntries(card.Config,groups));
+  Raise();
+ }
+ List<DesktopEntry> ShelfEntries(FenceConfig config,Dictionary<string,List<ShelfGroup>> groups){
+  if(shelf==null||!shelf.Started||String.IsNullOrEmpty(config.ShelfCategory))return new List<DesktopEntry>();
+  List<ShelfGroup> category;
+  if(!groups.TryGetValue(config.ShelfCategory,out category)){
+   category=shelf.Groups(config.ShelfCategory);
+   groups.Add(config.ShelfCategory,category);
+  }
+  var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  return category
+   .Where(g=>String.IsNullOrEmpty(config.ShelfGroup)||String.Equals(g.Id,config.ShelfGroup,StringComparison.OrdinalIgnoreCase))
+   .SelectMany(g=>g.Entries).Where(e=>seen.Add(e.Key)).ToList();
+ }
 
  public FenceService(){
   using(var g=System.Drawing.Graphics.FromHwnd(IntPtr.Zero))Scale=g.DpiX/96.0;
@@ -51,7 +81,17 @@ public sealed class FenceService {
   foreach(var v in views.Values)if(String.Equals(v.Config.Display,display,StringComparison.OrdinalIgnoreCase))v.ApplyPalette(p,animate);
  }
 
- // ---- Clean desktop: double-click on empty desktop hides the icons and every fence; again shows them.
+ // ---- Page visibility and the legacy standalone clean mode used by diagnostics.
+ public bool PageHidden {get;private set;}
+ public event Action FlipRequested;
+ public void SetPageHidden(bool hidden){
+  if(PageHidden==hidden)return;
+  PageHidden=hidden;pageIconsApplied=false;
+  if(!started)return;
+  foreach(var v in views.Values)Place(v);
+  ApplyTakeover();
+  Raise();
+ }
  public bool Clean {get;private set;}
  bool cleanHidIcons;
  DesktopDoubleClick doubleClick;
@@ -64,13 +104,16 @@ public sealed class FenceService {
   Say(on?"已隐藏桌面图标和分区，再次双击桌面空白处恢复。":"已恢复桌面图标和分区。");Raise();
  }
  public void SetDoubleClickHide(bool on){Store.DoubleClickHide=on;Save();UpdateHook();Raise();}
+ public void SetCornerFlip(bool on){Store.CornerFlip=on;Save();Raise();}
  public void SetExplorerMenu(bool on){Store.ExplorerMenu=on;Save();Raise();}
  void UpdateHook(){
   bool want=started&&!stopping&&Store.DoubleClickHide;
   if(want&&doubleClick==null){
    doubleClick=new DesktopDoubleClick();
-   doubleClick.DoubleClicked+=delegate{dispatcher.BeginInvoke(new Action(delegate{SetClean(!Clean);}));};
-   try{doubleClick.Start();}catch(Exception e){doubleClick=null;Say("双击隐藏不可用："+e.Message);}
+   doubleClick.DoubleClicked+=delegate{dispatcher.BeginInvoke(new Action(delegate{
+    var flip=FlipRequested;if(started&&!stopping&&flip!=null)flip();
+   }));};
+   try{doubleClick.Start();}catch(Exception e){doubleClick=null;Say("双击切换页面不可用："+e.Message);}
   }else if(!want&&doubleClick!=null){doubleClick.Dispose();doubleClick=null;}
  }
 
@@ -79,17 +122,17 @@ public sealed class FenceService {
   Store=FenceStore.Load(storePath);
   Rewatch();Refresh();health.Start();UpdateHook();
  }
- public void ReplaceLayout(IEnumerable<FenceConfig> configs,bool unlocked,bool clean){
+ public void ReplaceLayout(IEnumerable<FenceConfig> configs,bool unlocked){
   foreach(var view in views.Values.ToList())view.Close();
   views.Clear();Store.Fences=configs.ToList();Store.Unlocked=unlocked;
-  Rewatch();Refresh();SetClean(clean);Store.Save();
+  Rewatch();Refresh();Store.Save();
  }
  public void Stop(){
   if(!started)return;stopping=true;health.Stop();refreshTimer.Stop();UpdateHook();
   if(Clean){Clean=false;if(cleanHidIcons)DesktopIcons.Restore();cleanHidIcons=false;}
   foreach(var w in watchers)w.Dispose();watchers.Clear();
   foreach(var v in views.Values.ToList())v.Close();views.Clear();
-  if(takeoverApplied)DesktopIcons.Restore();takeoverApplied=false;started=false;stopping=false;
+  if(takeoverApplied)DesktopIcons.Restore();takeoverApplied=false;started=false;stopping=false;Shelf=null;
  }
  void Save(){try{Store.Save();}catch(Exception e){Say("分区布局保存失败："+e.Message);}}
 
@@ -123,9 +166,11 @@ public sealed class FenceService {
   ApplyTakeover(); // creates "其他" first, so this pass already fills it
   var sorted=FenceStore.Classify(desktop,Store.Fences,DateTime.Now);
   Reconcile();
+  var groups=new Dictionary<string,List<ShelfGroup>>(StringComparer.OrdinalIgnoreCase);
   foreach(var v in views.Values){
    List<DesktopEntry> list;
    if(v.Config.Kind=="folder")list=ShellItems.ListFolder(v.Config.Folder);
+   else if(v.Config.Kind=="shelf")list=ShelfEntries(v.Config,groups);
    else if(!sorted.TryGetValue(v.Config.Id,out list))list=new List<DesktopEntry>();
    v.SetEntries(list);
   }
@@ -135,6 +180,7 @@ public sealed class FenceService {
  void ApplyTakeover(){
   bool want=Store.Takeover;
   if(want&&Store.Other==null){var o=NewFence("other","其他",null);o.Collapsed=false;Store.Fences.Add(o);Save();}
+  if(PageHidden){if(!pageIconsApplied)pageIconsApplied=DesktopIcons.SetVisible(true);takeoverApplied=false;return;}
   if(want&&!takeoverApplied){if(DesktopIcons.SetVisible(false))takeoverApplied=true;}
   else if(!want&&takeoverApplied){if(Clean)cleanHidIcons=true;else DesktopIcons.Restore();takeoverApplied=false;}
  }
@@ -149,7 +195,7 @@ public sealed class FenceService {
  }
  void Place(FenceView v){
   var b=Bounds(v.Config);
-  if(b.IsEmpty||Clean){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}// display not connected, or clean desktop
+  if(b.IsEmpty||Clean||PageHidden){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}// the card is off-page or its display is disconnected
   try{if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();if(!v.Window.Revealed)v.Mount(b);}catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
  }
 
@@ -193,6 +239,83 @@ public sealed class FenceService {
   var f=NewFence("folder",String.IsNullOrEmpty(title)?Path.GetFileName(folder.TrimEnd('\\'))??folder:title,display);f.Folder=Path.GetFullPath(folder);
   var added=Add(f);Rewatch();Refresh();return added;
  }
+ string ValidateShelfSource(string category,string group,out string title){
+  title=null;
+  if(shelf==null||!shelf.Started)return "收纳尚未启动。";
+  var c=shelf.Store.Find(category);
+  if(c==null)return "category 应为 apps / media / files。";
+  if(String.IsNullOrEmpty(group)){title=c.Title;return null;}
+  if(String.Equals(group,"desktop",StringComparison.OrdinalIgnoreCase)){title="桌面";return null;}
+  if(String.Equals(group,"added",StringComparison.OrdinalIgnoreCase)){title="手动添加";return null;}
+  var source=c.FindSource(group);var section=c.FindSection(group);
+  if(source==null&&section==null)return "没有这个收纳分组："+group;
+  title=source!=null?source.Title:section.Title;
+  return null;
+ }
+ public FenceConfig AddShelfCard(string category,string group,string title,string display){
+  if(!started)return null;
+  string defaultTitle;
+  var error=ValidateShelfSource(category,group,out defaultTitle);
+  if(error!=null){Say(error);return null;}
+  var f=NewFence("shelf",String.IsNullOrWhiteSpace(title)?defaultTitle:title,display);
+  f.ShelfCategory=category.ToLowerInvariant();f.ShelfGroup=String.IsNullOrEmpty(group)?null:group;
+  return Add(f);
+ }
+ public bool SetStyle(string id,FenceStyle style){
+  var f=Store==null?null:Store.Find(id);
+  if(f==null||style==null||!style.IsValid())return false;
+  var previous=f.Style;
+  f.Style=new FenceStyle(){Color=style.Color,Opacity=style.Opacity,IconSize=style.IconSize,Layout=style.Layout,ShowTitle=style.ShowTitle};
+  try{Store.Save();}
+  catch(Exception e){f.Style=previous;Say("分区外观保存失败："+e.Message);return false;}
+  var view=View(f.Id);if(view!=null)view.Refresh();
+  Raise();return true;
+ }
+ public string SetSource(string id,string kind,string folder,string shelfCategory,string shelfGroup,FenceRule rule){
+  if(!started)return "桌面分区尚未启动。";
+  var f=Store.Find(id);
+  if(f==null||f.Kind=="other")return "没有可更改来源的分区："+id;
+  kind=(kind??"").ToLowerInvariant();
+  string fullFolder=null;
+  switch(kind){
+   case "rule":
+    if(rule==null&&f.Kind=="rule")rule=f.Rule;
+    if(rule==null||rule.Days<0||(rule.Extensions.Count==0&&rule.Keywords.Count==0&&rule.Days==0))
+     return "规则分区需要 preset，或 ext / keywords / days 至少一项。";
+    break;
+   case "folder":
+    if(String.IsNullOrEmpty(folder)||!Directory.Exists(folder))return "文件夹不存在："+folder;
+    try{fullFolder=Path.GetFullPath(folder);}catch{return "文件夹路径无效："+folder;}
+    break;
+   case "shelf":
+    string title;var error=ValidateShelfSource(shelfCategory,shelfGroup,out title);
+    if(error!=null)return error;
+    break;
+   case "free":break;
+   default:return "kind 应为 rule / free / folder / shelf。";
+  }
+  string oldKind=f.Kind,oldFolder=f.Folder,oldCategory=f.ShelfCategory,oldGroup=f.ShelfGroup;
+  var oldRule=f.Rule;
+  var other=Store.Other;
+  int otherIndex=other==null?-1:Store.Fences.IndexOf(other);
+  bool tookDesktop=f.TakesDesktop;
+  f.Kind=kind;
+  f.Folder=fullFolder;
+  f.ShelfCategory=kind=="shelf"?shelfCategory.ToLowerInvariant():null;
+  f.ShelfGroup=kind=="shelf"&&!String.IsNullOrEmpty(shelfGroup)?shelfGroup:null;
+  f.Rule=kind=="rule"?new FenceRule(){Extensions=rule.Extensions.ToList(),Keywords=rule.Keywords.ToList(),Days=rule.Days}:new FenceRule();
+  bool removeOther=tookDesktop&&!f.TakesDesktop&&!Store.Takeover&&otherIndex>=0;
+  if(removeOther)Store.Fences.RemoveAt(otherIndex);
+  try{Store.Save();}
+  catch(Exception e){
+   f.Kind=oldKind;f.Folder=oldFolder;f.ShelfCategory=oldCategory;f.ShelfGroup=oldGroup;f.Rule=oldRule;
+   if(removeOther)Store.Fences.Insert(otherIndex,other);
+   return "分区来源保存失败："+e.Message;
+  }
+  if(oldKind=="folder"||kind=="folder")Rewatch();
+  Refresh();
+  return null;
+ }
  public void AddFolderInteractive(string display){
   using(var dialog=new Forms.FolderBrowserDialog(){Description="选择要在桌面分区里显示的文件夹",ShowNewFolderButton=false}){
    if(dialog.ShowDialog()==Forms.DialogResult.OK)AddFolder(dialog.SelectedPath,null,display);
@@ -220,7 +343,7 @@ public sealed class FenceService {
   Save();Raise();
  }
  // Edit mode: follow the pointer live (screen pixels), then commit with Moved.
- public void Preview(FenceView v,System.Drawing.Rectangle b){if(v!=null&&!Clean)try{v.Mount(ClampToDisplay(v.Config,b));}catch{}}
+ public void Preview(FenceView v,System.Drawing.Rectangle b){if(v!=null&&!Clean&&!PageHidden)try{v.Mount(ClampToDisplay(v.Config,b));}catch{}}
  public bool SetGeometry(string id,int? x,int? y,int? w,int? h){
   var f=Store.Find(id);if(f==null)return false;
   if(x.HasValue)f.X=x.Value;if(y.HasValue)f.Y=y.Value;if(w.HasValue)f.Width=w.Value;if(h.HasValue)f.Height=h.Value;
@@ -262,6 +385,7 @@ public sealed class FenceService {
  public DragDropEffects DropEffect(FenceView v,IDataObject data,DragDropKeyStates keys){
   var files=Files(data);if(files==null||files.Length==0)return DragDropEffects.None;
   string source=SourceFence(data);var kind=v.Config.Kind;
+  if(kind=="shelf")return DragDropEffects.None;
   if(kind=="folder"){
    if(source==v.Config.Id)return DragDropEffects.None;
    if(files.All(x=>String.Equals(Path.GetDirectoryName(x),v.Config.Folder.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)))return DragDropEffects.None;
@@ -278,6 +402,7 @@ public sealed class FenceService {
  }
  public void Drop(FenceView v,string[] files,int index,DragDropEffects effect){
   if(files==null||files.Length==0)return;var kind=v.Config.Kind;
+  if(kind=="shelf")return;
   if(kind=="folder"){ShellItems.Transfer(files,v.Config.Folder,effect==DragDropEffects.Copy);ScheduleRefresh();return;}
   var onDesktop=new List<string>();
   if(files.All(ShellItems.IsOnDesktop))onDesktop.AddRange(files);
@@ -299,7 +424,7 @@ public sealed class FenceService {
  // ---- Health: Explorer restarts destroy our child windows (their parent goes away).
  public void WindowLost(FenceView v){if(!stopping)dispatcher.BeginInvoke(new Action(Health));}
  // A new Explorer shows its icons again: leave clean mode so fences and icons agree.
- public void ShellRestarted(){takeoverApplied=false;if(Clean){Clean=false;cleanHidIcons=false;Raise();}dispatcher.BeginInvoke(new Action(Health));}
+ public void ShellRestarted(){takeoverApplied=false;pageIconsApplied=false;if(Clean){Clean=false;cleanHidIcons=false;Raise();}dispatcher.BeginInvoke(new Action(Health));}
  public void DisplaysChanged(){if(started)dispatcher.BeginInvoke(new Action(delegate{foreach(var v in views.Values)Place(v);}));}
  void Health(){
   if(!started||stopping)return;
@@ -312,6 +437,7 @@ public sealed class FenceService {
    }catch{}// Explorer still starting; the next tick retries.
   }
   if(remounted)++Remounts;
+  if(PageHidden){ApplyTakeover();return;}
   if(Store.Takeover&&(remounted||!takeoverApplied)){takeoverApplied=false;ApplyTakeover();}
  }
 }

@@ -25,17 +25,32 @@ public sealed class FenceView {
  public const int TitleHeight=30; // DIP
  public void ApplyPalette(FencePalette p,bool animate){
   if(p==null)p=FencePalette.Default;Palette=p;
-  var pairs=new[]{Tuple.Create(Back,p.Back),Tuple.Create(Line,p.Line),Tuple.Create(Hover,p.Hover),Tuple.Create(Selected,p.Selected),Tuple.Create(Text,p.Text),Tuple.Create(Muted,p.Muted),Tuple.Create(DropMark,p.Accent)};
+  var e=Styled(p);
+  var pairs=new[]{Tuple.Create(Back,e.Back),Tuple.Create(Line,e.Line),Tuple.Create(Hover,e.Hover),Tuple.Create(Selected,e.Selected),Tuple.Create(Text,e.Text),Tuple.Create(Muted,e.Muted),Tuple.Create(DropMark,e.Accent)};
   foreach(var x in pairs){
    if(animate)x.Item1.BeginAnimation(SolidColorBrush.ColorProperty,new System.Windows.Media.Animation.ColorAnimation(x.Item2,new Duration(TimeSpan.FromMilliseconds(700))){EasingFunction=new System.Windows.Media.Animation.QuadraticEase()});
    else{x.Item1.BeginAnimation(SolidColorBrush.ColorProperty,null);x.Item1.Color=x.Item2;}
   }
+  if(backdrop!=null){UpdateBackdrop(true);ApplyOpacity();}
+ }
+ // The card's own colour (右键 > 外观 > 颜色) replaces the wallpaper-derived card colours; selection keeps the wallpaper accent.
+ FencePalette Styled(FencePalette p){
+  var style=Config==null?null:Config.Style;Color c;
+  if(style==null||!TryColor(style.Color,out c))return p;
+  double h,s,l;WallpaperPalette.ToHsl(c,out h,out s,out l);bool dark=l<0.6;
+  return new FencePalette(){Back=c,Line=WallpaperPalette.FromHsl(h,s,dark?Math.Min(1,l+0.12):l-0.12),Hover=WallpaperPalette.FromHsl(h,s,dark?Math.Min(1,l+0.07):l-0.07),
+   Selected=p.Selected,Accent=p.Accent,Text=dark?Color.FromRgb(0xF2,0xF4,0xF8):Color.FromRgb(0x1C,0x1F,0x26),Muted=dark?Color.FromRgb(0xB0,0xB7,0xC4):Color.FromRgb(0x55,0x5C,0x6A),Average=p.Average};
+ }
+ static bool TryColor(string text,out Color c){
+  c=Colors.Transparent;if(String.IsNullOrEmpty(text))return false;
+  try{c=(Color)ColorConverter.ConvertFromString(text);c.A=255;return true;}catch{return false;}
  }
 
  public readonly FenceConfig Config;
  public BlockWindow Window {get;private set;}
  readonly FenceService service;
- readonly Border root;readonly TextBlock title,count,chevron,hint;readonly WrapPanel wrap;readonly ScrollViewer scroll;readonly Border grip;readonly Grid titleBar;
+ readonly Border root;readonly TextBlock title,count,chevron,hint;Panel wrap;readonly ScrollViewer scroll;readonly Border grip;readonly Grid titleBar;
+ readonly Grid frame;Image backdrop;string styleKey;
  readonly Dictionary<string,Border> tiles=new Dictionary<string,Border>();
  readonly HashSet<string> selection=new HashSet<string>();
  List<DesktopEntry> entries=new List<DesktopEntry>();
@@ -63,6 +78,9 @@ public sealed class FenceView {
   root=new Border(){Background=Back,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),Child=layout,Focusable=true,AllowDrop=true};
   FocusManager.SetIsFocusScope(root,true);
   TextOptions.SetTextFormattingMode(root,TextFormattingMode.Display);
+  // frame: an optional blurred copy of the wallpaper behind a see-through card (a child window cannot be
+  // transparent, so "透明度" shows the wallpaper picture the palette was taken from).
+  frame=new Grid(){ClipToBounds=true,Background=Back};frame.Children.Add(root);
 
   titleBar.MouseLeftButtonDown+=TitleDown;titleBar.MouseMove+=GestureMove;titleBar.MouseLeftButtonUp+=GestureUp;
   grip.MouseLeftButtonDown+=delegate(object s,MouseButtonEventArgs e){if(!service.Store.Unlocked)return;BeginGesture(2);grip.CaptureMouse();e.Handled=true;};
@@ -75,7 +93,7 @@ public sealed class FenceView {
   Refresh();
  }
  void CreateWindow(){
-  Window=new BlockWindow(root);
+  Window=new BlockWindow(frame);
   Window.Closed+=delegate{if(!Removed)service.WindowLost(this);};
  }
  // After the system destroyed the window (its Explorer parent went away), host the same content again.
@@ -83,8 +101,51 @@ public sealed class FenceView {
 
  // ---- Placement
  public void Mount(System.Drawing.Rectangle bounds){
-  if(Config.Collapsed)bounds.Height=(int)Math.Round(TitleHeight*service.Scale)+2;
+  if(Config.Collapsed&&ShowTitle)bounds.Height=(int)Math.Round(TitleHeight*service.Scale)+2;
+  bool moved=bounds!=Window.Bounds;
   Window.Mount(bounds);Round(bounds);
+  if(moved&&backdrop!=null)UpdateBackdrop(false);
+ }
+ bool ShowTitle {get {return Config.Style==null||Config.Style.ShowTitle;}}
+ double CardOpacity {get {return Config.Style==null?1:Math.Max(0.2,Math.Min(1,Config.Style.Opacity));}}
+ int IconPixels {get {int s=Config.Style==null?40:Config.Style.IconSize;return s<24||s>96?40:s;}}
+ bool ListLayout {get {return Config.Style!=null&&String.Equals(Config.Style.Layout,"list",StringComparison.OrdinalIgnoreCase);}}
+
+ // ---- See-through card: the wallpaper frame (theme-<display>.jpg, saved when colours are picked) cropped to the card and blurred.
+ static readonly Dictionary<string,BitmapSource> frames=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
+ static BitmapSource Frame(string display,bool reload){
+  string device=String.IsNullOrEmpty(display)?Forms.Screen.PrimaryScreen.DeviceName:display;
+  string file=Path.Combine(AppPaths.Data,"theme-"+device.Trim('\\','.')+".jpg");
+  if(!File.Exists(file))return null;
+  string key=file+"|"+File.GetLastWriteTimeUtc(file).Ticks;BitmapSource b;
+  if(!reload&&frames.TryGetValue(key,out b))return b;
+  try{
+   var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.CreateOptions=BitmapCreateOptions.IgnoreImageCache;image.UriSource=new Uri(file);image.EndInit();image.Freeze();
+   foreach(var k in frames.Keys.Where(x=>x.StartsWith(file+"|",StringComparison.OrdinalIgnoreCase)).ToList())frames.Remove(k);
+   frames[key]=image;return image;
+  }catch{return null;}
+ }
+ void ApplyOpacity(){
+  double o=CardOpacity;
+  if(o>=0.999){if(backdrop!=null){frame.Children.Remove(backdrop);backdrop=null;}root.Background=Back;frame.Background=Back;return;}
+  if(backdrop==null){
+   backdrop=new Image(){Stretch=Stretch.Fill,Effect=new System.Windows.Media.Effects.BlurEffect(){Radius=22,KernelType=System.Windows.Media.Effects.KernelType.Gaussian},Margin=new Thickness(-24),IsHitTestVisible=false};
+   frame.Children.Insert(0,backdrop);UpdateBackdrop(false);
+  }
+  var c=Back.Color;var tint=new SolidColorBrush(Color.FromArgb((byte)Math.Round(255*o),c.R,c.G,c.B));
+  root.Background=tint;frame.Background=Back;
+ }
+ void UpdateBackdrop(bool reload){
+  if(backdrop==null)return;
+  var image=Frame(Config.Display,reload);if(image==null){backdrop.Source=null;return;}
+  var screen=String.IsNullOrEmpty(Config.Display)?Forms.Screen.PrimaryScreen:(Forms.Screen.AllScreens.FirstOrDefault(sc=>sc.DeviceName==Config.Display)??Forms.Screen.PrimaryScreen);
+  var b=Window.Bounds;if(b.Width<=0||b.Height<=0)b=service.Bounds(Config);
+  var s=screen.Bounds;double fx=image.PixelWidth/(double)s.Width,fy=image.PixelHeight/(double)s.Height;
+  // A margin around the card so the blur has picture to work with at the edges.
+  int pad=(int)Math.Round(24*service.Scale);
+  int x=(int)Math.Round((b.Left-s.Left-pad)*fx),y=(int)Math.Round((b.Top-s.Top-pad)*fy),w=(int)Math.Round((b.Width+2*pad)*fx),h=(int)Math.Round((b.Height+2*pad)*fy);
+  x=Math.Max(0,Math.Min(x,image.PixelWidth-1));y=Math.Max(0,Math.Min(y,image.PixelHeight-1));w=Math.Max(1,Math.Min(w,image.PixelWidth-x));h=Math.Max(1,Math.Min(h,image.PixelHeight-y));
+  try{var crop=new CroppedBitmap(image,new Int32Rect(x,y,w,h));crop.Freeze();backdrop.Source=crop;}catch{backdrop.Source=null;}
  }
  [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
  [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool redraw);
@@ -93,17 +154,28 @@ public sealed class FenceView {
 
  // ---- Content
  public void Refresh(){
+  // Appearance (右键 > 外观): rebuild the tiles when icon size or layout changed.
+  var st=Config.Style;string key=st==null?"":(st.Color+"|"+st.Opacity+"|"+st.IconSize+"|"+st.Layout+"|"+st.ShowTitle);
+  if(key!=styleKey){
+   bool first=styleKey==null;styleKey=key;
+   titleBar.Visibility=ShowTitle?Visibility.Visible:Visibility.Collapsed;
+   var panel=ListLayout?(Panel)new StackPanel(){Margin=new Thickness(6,4,6,6)}:new WrapPanel(){Margin=new Thickness(6,2,6,6)};
+   if(!first||panel.GetType()!=wrap.GetType()){wrap=panel;scroll.Content=wrap;tiles.Clear();var list=entries;entries=new List<DesktopEntry>();SetEntriesCore(list);}
+   ApplyPalette(Palette,false);ApplyOpacity();
+   if(Window!=null&&Window.Handle!=IntPtr.Zero&&!Window.Bounds.IsEmpty)Mount(service.Bounds(Config));
+  }
   title.Text=String.IsNullOrEmpty(Config.Title)?"分区":Config.Title;
   chevron.Text=Config.Collapsed?"":"";
   grip.Visibility=service.Store.Unlocked&&!Config.Collapsed?Visibility.Visible:Visibility.Collapsed;
   titleBar.Cursor=service.Store.Unlocked?Cursors.SizeAll:null;
   count.Text=entries.Count==0?"":entries.Count.ToString();
-  hint.Text=entries.Count>0?"":Config.Kind=="free"?"把桌面上的文件拖到这里":Config.Kind=="folder"?(Directory.Exists(Config.Folder??"")?"文件夹是空的":"找不到文件夹："+Config.Folder):Config.Kind=="other"?"其他文件都已归入分区":"没有符合规则的文件";
+  hint.Text=entries.Count>0?"":Config.Kind=="free"?"把桌面上的文件拖到这里":Config.Kind=="folder"?(Directory.Exists(Config.Folder??"")?"文件夹是空的":"找不到文件夹："+Config.Folder):Config.Kind=="other"?"其他文件都已归入分区":Config.Kind=="shelf"?"收纳里这一组还是空的":"没有符合规则的文件";
  }
  public IList<DesktopEntry> Entries {get {return entries;}}
  // For tests: tiles whose shell icon has arrived.
  public int IconCount {get {return tiles.Values.Count(t=>((Image)((StackPanel)t.Child).Children[0]).Source!=null);}}
- public void SetEntries(List<DesktopEntry> list){
+ public void SetEntries(List<DesktopEntry> list){SetEntriesCore(list);}
+ void SetEntriesCore(List<DesktopEntry> list){
   entries=list??new List<DesktopEntry>();
   var keep=new HashSet<string>(entries.Select(x=>x.Key));selection.IntersectWith(keep);
   wrap.Children.Clear();var old=new Dictionary<string,Border>(tiles);tiles.Clear();
@@ -115,11 +187,12 @@ public sealed class FenceView {
   Refresh();
  }
  Border Tile(DesktopEntry e){
-  var image=new Image(){Width=40,Height=40,Margin=new Thickness(0,2,0,4),HorizontalAlignment=HorizontalAlignment.Center};
+  int px=IconPixels;bool list=ListLayout;
+  var image=new Image(){Width=list?Math.Min(px,32):px,Height=list?Math.Min(px,32):px,Margin=list?new Thickness(2,0,10,0):new Thickness(0,2,0,4),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
   RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
-  var label=new TextBlock(){Text=e.Name,Foreground=Text,FontSize=12,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=TextAlignment.Center,MaxHeight=34,LineHeight=16,LineStackingStrategy=LineStackingStrategy.BlockLineHeight};
-  var stack=new StackPanel();stack.Children.Add(image);stack.Children.Add(label);
-  var tile=new Border(){Width=82,Margin=new Thickness(2),Padding=new Thickness(4,4,4,6),CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Child=stack,Tag=e,ToolTip=e.Path.StartsWith("::")?e.Name:e.Path};
+  var label=new TextBlock(){Text=e.Name,Foreground=Text,FontSize=12,TextWrapping=list?TextWrapping.NoWrap:TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,TextAlignment=list?TextAlignment.Left:TextAlignment.Center,MaxHeight=34,LineHeight=16,LineStackingStrategy=LineStackingStrategy.BlockLineHeight,VerticalAlignment=VerticalAlignment.Center};
+  var stack=new StackPanel(){Orientation=list?Orientation.Horizontal:Orientation.Vertical};stack.Children.Add(image);stack.Children.Add(label);
+  var tile=new Border(){Width=list?double.NaN:Math.Max(82,px+42),Margin=new Thickness(2),Padding=list?new Thickness(6,4,6,4):new Thickness(4,4,4,6),CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Child=stack,Tag=e,ToolTip=e.Path.StartsWith("::")?e.Name:e.Path};
   ToolTipService.SetInitialShowDelay(tile,900);
   tile.MouseEnter+=delegate{Paint(tile);};tile.MouseLeave+=delegate{Paint(tile);};
   tile.MouseLeftButtonDown+=TileDown;tile.MouseMove+=TileMove;tile.MouseLeftButtonUp+=delegate{dragArmed=false;};
@@ -212,16 +285,76 @@ public sealed class FenceView {
   if(Config.Kind!="other")menu.Items.Add(item("重命名分区",BeginTitleRename));
   if(Config.Kind=="rule")menu.Items.Add(new MenuItem(){Header="规则："+Config.Rule.Describe(),IsEnabled=false});
   if(Config.Kind=="folder")menu.Items.Add(item("在资源管理器中打开",delegate{if(Directory.Exists(Config.Folder))ShellItems.Open(Config.Folder);}));
+  if(Config.Kind=="shelf")menu.Items.Add(new MenuItem(){Header="来源："+ShelfLabel(),IsEnabled=false});
+  menu.Items.Add(new Separator());
+  menu.Items.Add(StyleMenu(item));
+  if(Config.Kind!="other")menu.Items.Add(SourceMenu(item));
   menu.Items.Add(new Separator());
   var add=new MenuItem(){Header="新建分区"};
   foreach(var id in FenceRule.PresetIds){string preset=id;add.Items.Add(item("规则："+FenceRule.PresetTitle(id),delegate{service.AddPreset(preset,Config.Display);}));}
   add.Items.Add(new Separator());
   add.Items.Add(item("自由分区",delegate{service.AddFree("收纳",Config.Display);}));
   add.Items.Add(item("文件夹分区…",delegate{service.AddFolderInteractive(Config.Display);}));
+  if(service.Shelf!=null&&service.Shelf.Store!=null){add.Items.Add(new Separator());foreach(var c in service.Shelf.Store.Categories){string cat=c.Id,title=c.Title;add.Items.Add(item("收纳卡片："+title,delegate{service.AddShelfCard(cat,null,title,Config.Display);}));}}
   menu.Items.Add(add);
   menu.Items.Add(item(service.Store.Unlocked?"锁定布局":"解锁布局（拖动标题移动，右下角改大小）",delegate{service.SetUnlocked(!service.Store.Unlocked);}));
   if(Config.Kind!="other"){menu.Items.Add(new Separator());menu.Items.Add(item("删除分区（文件不受影响）",delegate{service.Remove(Config.Id);}));}
   menu.PlacementTarget=root;menu.Placement=PlacementMode.MousePoint;menu.IsOpen=true;
+ }
+ // ---- 外观 / 数据来源 (roadmap 7.4)
+ FenceStyle CopyStyle(){var s=Config.Style??new FenceStyle();return new FenceStyle(){Color=s.Color,Opacity=s.Opacity,IconSize=s.IconSize,Layout=s.Layout,ShowTitle=s.ShowTitle};}
+ void ChangeStyle(Action<FenceStyle> change){var s=CopyStyle();change(s);service.SetStyle(Config.Id,s);}
+ MenuItem Check(string text,bool on,Action run){var m=new MenuItem(){Header=text,IsCheckable=true,IsChecked=on};m.Click+=delegate{run();};return m;}
+ static readonly string[][] Swatches={new[]{"石墨","#22262E"},new[]{"夜蓝","#1E2A44"},new[]{"墨绿","#1F3A33"},new[]{"酒红","#3E1F2B"},new[]{"紫罗兰","#33285A"},new[]{"琥珀","#4A3418"},new[]{"雾白","#E9ECF2"},new[]{"樱粉","#F3D9E1"}};
+ MenuItem StyleMenu(Func<string,Action,MenuItem> item){
+  var s=Config.Style??new FenceStyle();var top=new MenuItem(){Header="外观"};
+  var color=new MenuItem(){Header="颜色"};
+  color.Items.Add(Check("跟随壁纸",String.IsNullOrEmpty(s.Color),delegate{ChangeStyle(x=>x.Color=null);}));
+  foreach(var sw in Swatches){string hex=sw[1];var m=Check(sw[0],String.Equals(s.Color,hex,StringComparison.OrdinalIgnoreCase),delegate{ChangeStyle(x=>x.Color=hex);});
+   m.Icon=new Border(){Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),BorderBrush=Brushes.Gray,BorderThickness=new Thickness(1)};color.Items.Add(m);}
+  top.Items.Add(color);
+  var opacity=new MenuItem(){Header="透明度"};
+  foreach(var o in new[]{1.0,0.85,0.65,0.45,0.25}){double v=o;opacity.Items.Add(Check(o>=0.999?"不透明":"透出壁纸 "+(int)Math.Round((1-o)*100)+"%",Math.Abs(s.Opacity-o)<0.01,delegate{ChangeStyle(x=>x.Opacity=v);}));}
+  top.Items.Add(opacity);
+  var size=new MenuItem(){Header="图标大小"};
+  foreach(var p in new[]{new object[]{"小",32},new object[]{"中",40},new object[]{"大",56},new object[]{"特大",72}}){int v=(int)p[1];size.Items.Add(Check((string)p[0],s.IconSize==v,delegate{ChangeStyle(x=>x.IconSize=v);}));}
+  top.Items.Add(size);
+  var layout=new MenuItem(){Header="排列"};
+  layout.Items.Add(Check("网格",!ListLayout,delegate{ChangeStyle(x=>x.Layout="grid");}));
+  layout.Items.Add(Check("列表",ListLayout,delegate{ChangeStyle(x=>x.Layout="list");}));
+  top.Items.Add(layout);
+  top.Items.Add(Check("显示标题栏",s.ShowTitle,delegate{ChangeStyle(x=>x.ShowTitle=!s.ShowTitle);}));
+  return top;
+ }
+ string ShelfLabel(){
+  var shelf=service.Shelf;if(shelf==null||shelf.Store==null)return Config.ShelfCategory;
+  var c=shelf.Store.Find(Config.ShelfCategory);if(c==null)return Config.ShelfCategory;
+  if(String.IsNullOrEmpty(Config.ShelfGroup))return "收纳 · "+c.Title+"（全部）";
+  var g=shelf.Groups(c.Id).FirstOrDefault(x=>String.Equals(x.Id,Config.ShelfGroup,StringComparison.OrdinalIgnoreCase));
+  return "收纳 · "+c.Title+" · "+(g==null?Config.ShelfGroup:g.Title);
+ }
+ void SetSource(string kind,string folder,string category,string group,FenceRule rule){
+  var error=service.SetSource(Config.Id,kind,folder,category,group,rule);if(error!=null)service.Say(error);
+ }
+ MenuItem SourceMenu(Func<string,Action,MenuItem> item){
+  var top=new MenuItem(){Header="数据来源"};
+  var shelf=service.Shelf;
+  if(shelf!=null&&shelf.Store!=null)foreach(var c in shelf.Store.Categories){
+   string cat=c.Id;var sub=new MenuItem(){Header="收纳 · "+c.Title};
+   sub.Items.Add(Check("全部"+c.Title,Config.Kind=="shelf"&&Config.ShelfCategory==cat&&String.IsNullOrEmpty(Config.ShelfGroup),delegate{SetSource("shelf",null,cat,null,null);}));
+   var groups=shelf.Groups(cat);if(groups.Count>0)sub.Items.Add(new Separator());
+   foreach(var g in groups){string gid=g.Id;sub.Items.Add(Check(g.Title+"（"+g.Entries.Count+"）",Config.Kind=="shelf"&&Config.ShelfCategory==cat&&String.Equals(Config.ShelfGroup,gid,StringComparison.OrdinalIgnoreCase),delegate{SetSource("shelf",null,cat,gid,null);}));}
+   top.Items.Add(sub);
+  }
+  top.Items.Add(new Separator());
+  top.Items.Add(item("文件夹…",delegate{
+   using(var dialog=new Forms.FolderBrowserDialog(){Description="选择卡片要显示的文件夹",ShowNewFolderButton=false}){if(dialog.ShowDialog()==Forms.DialogResult.OK)SetSource("folder",dialog.SelectedPath,null,null,null);}
+  }));
+  var rules=new MenuItem(){Header="桌面规则"};
+  foreach(var id in FenceRule.PresetIds){string preset=id;rules.Items.Add(item(FenceRule.PresetTitle(id),delegate{string t;FenceRule r;if(FenceRule.TryPreset(preset,out t,out r))SetSource("rule",null,null,null,r);}));}
+  top.Items.Add(rules);
+  top.Items.Add(Check("自由摆放（拖进来的桌面文件）",Config.Kind=="free",delegate{SetSource("free",null,null,null,null);}));
+  return top;
  }
  void BeginTitleRename(){
   var dock=(DockPanel)titleBar.Children[0];

@@ -250,9 +250,11 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `autostart.set` | `on=on\|off` | 开机自动启动 |
 | `system-wallpaper.set` | `file=<图片> [display=all\|1..n]` | 静态档：任意位置的图片设为 Windows 系统壁纸，AWall 不参与渲染；其他屏不变 |
 | `desktop.icons` | `[visible=on\|off]` | 显示 / 隐藏系统桌面图标，不带参数时切换；托盘菜单同名项调用它 |
-| `fence.list` / `fence.refresh` | | 列出分区 / 重新读取桌面 |
-| `fence.add` | `kind=rule preset=<预设>`、`kind=rule title= [ext=] [keywords=] [days=]`、`kind=free [title=]` 或 `kind=folder folder= [title=]`，都可加 `[display=1..n]` | 新建分区；预设见 `fence.add` 的用法说明 |
+| `fence.list` / `fence.refresh` | | 列出分区（含外观和收纳来源）/ 重新读取桌面 |
+| `fence.add` | `kind=rule preset=<预设>`、`kind=rule title= [ext=] [keywords=] [days=]`、`kind=free [title=]`、`kind=folder folder= [title=]` 或 `kind=shelf category=apps\|media\|files [group=] [title=]`，都可加 `[display=1..n]` | 新建分区；预设见 `fence.add` 的用法说明 |
 | `fence.remove` / `fence.set` | `id=`；`set` 可改 `title` `collapsed` `x` `y` `width` `height` | 删除（文件不动）/ 修改分区 |
+| `fence.source` | `id= kind=rule\|free\|folder\|shelf [folder=] [category=] [group=] [preset=] [ext=] [keywords=] [days=]` | 更改卡片数据来源 |
+| `fence.style` | `id= [color=#RRGGBB\|auto] [opacity=] [icon=32\|40\|56\|72] [layout=grid\|list] [title=on\|off]` | 更改卡片外观 |
 | `fence.lock` | `on=on\|off` | 锁定 / 解锁布局 |
 | `fence.theme` | | 按当前壁纸重新取色（分区和 `theme` 频道） |
 | `scene.list` / `scene.save` / `scene.apply` | 保存或应用时传 `name=` | 列出状态与规则、保存当前桌面、切换场景 |
@@ -262,8 +264,10 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `media.control` | `action=toggle或next或previous` | 请求当前系统媒体会话执行播放控制 |
 | `data.list` | | 列出数据频道：是否在采集、推送次数、当前值（`theme` 按显示器列出） |
 | `data.get` | `channel=<频道> [display=1..n]` | 读取一个频道的当前值 |
-| `desktop.clean` | `[on=on\|off]` | 干净桌面：隐藏 / 恢复图标和全部分区，不带参数时切换，等同双击桌面空白处 |
-| `desktop.double-click` | `on=on\|off` | 双击空白桌面隐藏的开关，默认开启 |
+| `desktop.page` | `[page=awall\|windows]` | 切换并返回当前桌面页，无参数时翻页 |
+| `desktop.clean` | `[on=on\|off]` | 兼容别名，`on` 切到 Windows 页，`off` 切到 AWall 页，无参数时翻页 |
+| `desktop.double-click` | `on=on\|off` | 双击桌面空白处切换页面，默认开启 |
+| `desktop.corner-flip` | `on=on\|off` | 四角长按拖动翻页，默认开启 |
 | `block.list` / `block.reload` | | 列出块库和已放置的装饰块 / 重新扫描块库 |
 | `block.add` | `block=<块 id> [display=1..n] [x= y=]` | 放置装饰块 |
 | `block.remove` / `block.set` | `id=`；`set` 可改 `x` `y` `width` `height` | 移除 / 移动装饰块（像素，相对所在显示器） |
@@ -273,6 +277,11 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | `shelf.source.add` / `shelf.source.remove` | `category=media\|files folder= [title=]` / `category= id=` | 给媒体、文件添加或移除来源文件夹（软件只收桌面） |
 | `shelf.section.add` / `set` / `remove` | `category= title=` / `category= id= title=` / `category= id=` | 小标题分区：新建、重命名、删除（项目回到来源，文件不动） |
 | `shelf.item.add` / `shelf.item.remove` | `category= path= [section=]` / `category= path=` | 手动添加项目或放进分区 / 移出（不移动文件） |
+| `shelf.dock.list` | | 列出固定项、已记录的路径和自动隐藏设置 |
+| `shelf.dock.pin` | `path= [index=]` | 固定项目或调整已有固定项的位置，序号从 0 开始 |
+| `shelf.dock.unpin` | `path=` | 取消固定项目 |
+| `shelf.dock.move` | `path= index=` | 调整固定项目的位置，序号从 0 开始 |
+| `shelf.dock.autohide` | `on=on\|off` | 更改程序坞自动隐藏设置 |
 | `wallpaper.snapshot` | `file=<图片> [display=1..n]` | 把显示器当前画面（含装饰块）存成图片，方便脚本和 agent 查看效果 |
 
 `wallpaper.status` 的每块显示器带 `route`：`live` / `system-wallpaper` / `snapshot`。
