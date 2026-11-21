@@ -10,8 +10,7 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // Fences controller: loads fences.json, lists the desktop, sorts items into fences, keeps one FenceView per
 // visible fence mounted in the AboveIcons layer, and watches folders for changes.
-// The "其他" fence shows what no rule / free fence took. DesktopPages controls system icon visibility in
-// the application. Takeover still controls visibility when the service is used on its own.
+// Rule and free fences hide the system icons and collect unmatched items in the "其他" fence.
 public sealed class FenceService {
  public FenceStore Store {get;private set;}
  public double Scale {get;private set;}
@@ -24,7 +23,7 @@ public sealed class FenceService {
  readonly DispatcherTimer refreshTimer=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(350)};
  readonly DispatcherTimer health=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(2)};
  List<DesktopEntry> desktop=new List<DesktopEntry>();
- bool started,stopping,takeoverApplied,pagesOwnIcons;
+ bool started,stopping,takeoverApplied;
  public int Remounts {get;private set;}
  ShelfService shelf;
  public ShelfService Shelf {
@@ -64,8 +63,7 @@ public sealed class FenceService {
  }
  public void Say(string message){var h=Status;if(h!=null)h(message);}
  void Raise(){var h=Changed;if(h!=null)h();}
- // Reveal and edit enumerate cards on the current page. View(id) can still edit an off-page card.
- public IList<FenceView> Views {get {return PageHidden?new List<FenceView>():views.Values.ToList();}}
+ public IList<FenceView> Views {get {return views.Values.ToList();}}
  public FenceView View(string id){FenceView v;return views.TryGetValue(id,out v)?v:null;}
 
  // ---- Palette per display (from its wallpaper; see WallpaperPalette)
@@ -81,16 +79,7 @@ public sealed class FenceService {
   foreach(var v in views.Values)if(String.Equals(v.Config.Display,display,StringComparison.OrdinalIgnoreCase))v.ApplyPalette(p,animate);
  }
 
- // ---- Page visibility and the legacy standalone clean mode used by diagnostics.
- public bool PageHidden {get;private set;}
- public event Action FlipRequested;
- internal void UsePageIcons(){pagesOwnIcons=true;}
- public void SetPageHidden(bool hidden){
-  if(PageHidden==hidden)return;
-  PageHidden=hidden;
-  if(!started)return;
-  foreach(var v in views.Values)v.Window.SetPageVisible(!hidden&&!Clean);
- }
+ // ---- Clean desktop: hide the icons and every fence without changing the layout.
  public bool Clean {get;private set;}
  bool cleanHidIcons;
  DesktopDoubleClick doubleClick;
@@ -103,16 +92,15 @@ public sealed class FenceService {
   Say(on?"已隐藏桌面图标和分区，再次双击桌面空白处恢复。":"已恢复桌面图标和分区。");Raise();
  }
  public void SetDoubleClickHide(bool on){Store.DoubleClickHide=on;Save();UpdateHook();Raise();}
- public void SetCornerFlip(bool on){Store.CornerFlip=on;Save();Raise();}
  public void SetExplorerMenu(bool on){Store.ExplorerMenu=on;Save();Raise();}
  void UpdateHook(){
   bool want=started&&!stopping&&Store.DoubleClickHide;
   if(want&&doubleClick==null){
    doubleClick=new DesktopDoubleClick();
    doubleClick.DoubleClicked+=delegate{dispatcher.BeginInvoke(new Action(delegate{
-    var flip=FlipRequested;if(started&&!stopping&&flip!=null)flip();
+    if(started&&!stopping)SetClean(!Clean);
    }));};
-   try{doubleClick.Start();}catch(Exception e){doubleClick=null;Say("双击切换页面不可用："+e.Message);}
+   try{doubleClick.Start();}catch(Exception e){doubleClick=null;Say("双击隐藏不可用："+e.Message);}
   }else if(!want&&doubleClick!=null){doubleClick.Dispose();doubleClick=null;}
  }
 
@@ -179,7 +167,6 @@ public sealed class FenceService {
  void ApplyTakeover(){
   bool want=Store.Takeover;
   if(want&&Store.Other==null){var o=NewFence("other","其他",null);o.Collapsed=false;Store.Fences.Add(o);Save();}
-  if(pagesOwnIcons)return;
   if(want&&!takeoverApplied){if(DesktopIcons.SetVisible(false))takeoverApplied=true;}
   else if(!want&&takeoverApplied){if(Clean)cleanHidIcons=true;else DesktopIcons.Restore();takeoverApplied=false;}
  }
@@ -196,7 +183,6 @@ public sealed class FenceService {
   var b=Bounds(v.Config);
   if(b.IsEmpty||Clean){if(v.Window.Handle!=IntPtr.Zero&&v.Window.IsVisible)v.Window.Hide();return;}
   try{
-   v.Window.SetPageVisible(!PageHidden);
    if(!v.Window.IsVisible&&v.Window.Handle!=IntPtr.Zero)v.Window.Show();
    if(!v.Window.Revealed)v.Mount(b);
   }catch(Exception e){Say("分区挂到桌面失败，稍后重试："+e.Message);}
@@ -346,7 +332,7 @@ public sealed class FenceService {
   Save();Raise();
  }
  // Edit mode: follow the pointer live (screen pixels), then commit with Moved.
- public void Preview(FenceView v,System.Drawing.Rectangle b){if(v!=null&&!Clean&&!PageHidden)try{v.Mount(ClampToDisplay(v.Config,b));}catch{}}
+ public void Preview(FenceView v,System.Drawing.Rectangle b){if(v!=null&&!Clean)try{v.Mount(ClampToDisplay(v.Config,b));}catch{}}
  public bool SetGeometry(string id,int? x,int? y,int? w,int? h){
   var f=Store.Find(id);if(f==null)return false;
   if(x.HasValue)f.X=x.Value;if(y.HasValue)f.Y=y.Value;if(w.HasValue)f.Width=w.Value;if(h.HasValue)f.Height=h.Value;
@@ -442,7 +428,6 @@ public sealed class FenceService {
    }catch{}// Explorer still starting; the next tick retries.
   }
   if(remounted)++Remounts;
-  if(pagesOwnIcons)return;
   if(Store.Takeover&&(remounted||!takeoverApplied)){takeoverApplied=false;ApplyTakeover();}
  }
 }

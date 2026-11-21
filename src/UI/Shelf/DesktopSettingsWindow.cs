@@ -26,29 +26,22 @@ public sealed class DesktopSettingsWindow : Window {
   var close=new Border(){Width=32,Height=32,CornerRadius=new CornerRadius(16),Background=Brushes.Transparent,Cursor=Cursors.Hand,
    Child=new TextBlock(){Text="",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Foreground=Glass.B(Glass.TextColor),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
   close.MouseEnter+=delegate{close.Background=Glass.B(Glass.HoverColor);};close.MouseLeave+=delegate{close.Background=Brushes.Transparent;};
-  close.MouseLeftButtonUp+=delegate{Close();};
+  // The close button handles its own press, so the window drag below does not swallow the click.
   var head=new DockPanel(){Margin=new Thickness(0,0,0,8),Background=Brushes.Transparent};DockPanel.SetDock(close,Dock.Right);head.Children.Add(close);head.Children.Add(title);
-  head.MouseLeftButtonDown+=delegate{try{DragMove();}catch{}};
+
   list=new StackPanel(){Margin=new Thickness(24,20,24,22)};list.Children.Add(head);
 
   Section("玻璃效果");
-  SliderRow("程序坞通透度",0,0.95,DesktopLook.DockClarity,Percent,delegate(double v){DesktopLook.DockClarity=v;});
   SliderRow("收纳浮窗通透度",0,0.95,DesktopLook.PanelClarity,Percent,delegate(double v){DesktopLook.PanelClarity=v;});
-  SliderRow("模糊强度",0,60,DesktopLook.BlurRadius,delegate(double v){return ((int)v).ToString();},delegate(double v){DesktopLook.BlurRadius=v;});
   double cards=fences.Store==null||fences.Store.Fences.Count==0?1:fences.Store.Fences.Average(f=>f.Style==null?1:f.Style.Opacity);
   SliderRow("所有卡片的通透度",0,0.8,1-cards,Percent,delegate(double v){pendingCardOpacity=1-v;cardTimer.Stop();cardTimer.Start();});
   cardTimer.Tick+=delegate{cardTimer.Stop();ApplyCards();};
 
-  Section("翻页");
-  SliderRow("翻页拖动距离（占屏幕对角线）",0.05,0.5,DesktopLook.FlipDistance,Percent,delegate(double v){DesktopLook.FlipDistance=v;});
-  SliderRow("四角按住时间",80,800,DesktopLook.CornerHoldMs,delegate(double v){return ((int)v)+" 毫秒";},delegate(double v){DesktopLook.CornerHoldMs=(int)v;});
-  SliderRow("四角感应范围",24,200,DesktopLook.CornerSize,delegate(double v){return ((int)v)+" 像素";},delegate(double v){DesktopLook.CornerSize=(int)v;});
-  Toggle("四角拖动翻页",fences.Store!=null&&fences.Store.CornerFlip,delegate(bool on){Report(run("desktop.corner-flip",new CommandArgs().Set("on",on?"on":"off")));});
-  Toggle("双击桌面空白处切换页面",fences.Store!=null&&fences.Store.DoubleClickHide,delegate(bool on){Report(run("desktop.double-click",new CommandArgs().Set("on",on?"on":"off")));});
-
-  Section("AWall 页");
-  Toggle("隐藏任务栏（切到 Windows 页时恢复）",DesktopLook.HideTaskbar,delegate(bool on){DesktopLook.HideTaskbar=on;});
-  Toggle("程序坞自动隐藏",shelf.Store.DockAutoHide,delegate(bool on){shelf.SetDockAutoHide(on);});
+  Section("桌面");
+  Toggle("双击桌面空白处隐藏图标和卡片",fences.Store!=null&&fences.Store.DoubleClickHide,delegate(bool on){Report(run("desktop.double-click",new CommandArgs().Set("on",on?"on":"off")));});
+  Section("任务栏");
+  list.Children.Add(new TextBlock(){FontSize=12,Foreground=Glass.B(Glass.MutedColor),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,4),
+   Text="任务栏透明请在 TranslucentTB 里设置（托盘图标右键）。把收纳放到任务栏：开始菜单里找到“AWall 收纳”，右键 > 固定到任务栏。"});
   hint=new TextBlock(){FontSize=12,Foreground=Glass.B(Glass.MutedColor),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,0),Text="改动立即生效并自动保存。"};
   list.Children.Add(hint);
 

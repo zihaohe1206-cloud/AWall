@@ -19,7 +19,7 @@ public partial class MainWindow {
   fences.Changed+=delegate{if(fences.FenceDisplays.Any(d=>!fences.HasPalette(d)))ScheduleTheme();};
   StartShelf();fences.Shelf=shelf;
   try{fences.Start(Path.Combine(AppPaths.Data,"fences.json"));}catch(Exception e){SetStatus("桌面分区启动失败："+e.Message);}
-  StartBlocks();StartPages();
+  StartBlocks();
   StartData();StartScenes();StartFrontend();
  }
  void RegisterFenceCommands(){
@@ -33,7 +33,7 @@ public partial class MainWindow {
     {"id",f.Id},{"kind",f.Kind},{"title",f.Title},{"display",f.Display},{"x",f.X},{"y",f.Y},{"width",f.Width},{"height",f.Height},
     {"enabled",f.Enabled},{"collapsed",f.Collapsed},{"shown",v!=null&&DesktopHost.IsVisible(v.Window.Handle)},{"count",v==null?0:v.Entries.Count},{"rule",f.Kind=="rule"?f.Rule.Describe():null},{"folder",f.Folder},
     {"shelfCategory",f.ShelfCategory},{"shelfGroup",f.ShelfGroup},{"style",FenceStore.StyleData(f.Style)}};}).ToList();
-   return CommandResult.Success(list.Count+" 个分区"+(fences.Store.Takeover&&!fences.PageHidden?"（已接管桌面图标）":"")+(fences.Store.Unlocked?"，布局已解锁":""),list);
+   return CommandResult.Success(list.Count+" 个分区"+(fences.Store.Takeover?"（已接管桌面图标）":"")+(fences.Store.Unlocked?"，布局已解锁":""),list);
   });
   commands.Register("fence.add","fence.add kind=rule preset=images|documents|media|archives|shortcuts|folders|today | kind=rule title=<名称> [ext=.png,.jpg] [keywords=a,b] [days=N] | kind=free title=<名称> | kind=folder folder=<路径> [title=] | kind=shelf category=apps|media|files [group=] [title=] [display=1..n]","新建桌面分区（规则 / 自由分区会接管桌面图标，文件不移动）",CmdFenceAdd);
   commands.Register("fence.source","fence.source id= kind=rule|free|folder|shelf [folder=] [category=] [group=] [preset=|ext=|keywords=|days=]","更改分区数据来源",CmdFenceSource);
@@ -50,11 +50,17 @@ public partial class MainWindow {
    if(!a.IsFlag("on"))return CommandResult.Fail("on 应为 on 或 off。");
    fences.SetUnlocked(!a.Flag("on",true));return CommandResult.Success(fences.Store.Unlocked?"分区布局已解锁。":"分区布局已锁定。");
   });
-  commands.Register("desktop.double-click","desktop.double-click on=on|off","双击桌面空白处切换页面（默认开启）",delegate(CommandArgs a){
+  commands.Register("desktop.clean","desktop.clean [on=on|off]","干净桌面：隐藏 / 恢复桌面图标和所有分区（不带参数时切换）",delegate(CommandArgs a){
+   if(fences.Store==null)return CommandResult.Fail("桌面分区尚未启动。");
+   if(a.Has("on")&&!a.IsFlag("on"))return CommandResult.Fail("on 应为 on 或 off。");
+   fences.SetClean(a.Has("on")?a.Flag("on",true):!fences.Clean);
+   return CommandResult.Success(fences.Clean?"已隐藏桌面图标和分区。":"已恢复桌面图标和分区。",new Dictionary<string,object>{{"clean",fences.Clean}});
+  });
+  commands.Register("desktop.double-click","desktop.double-click on=on|off","双击桌面空白处隐藏 / 恢复图标和分区（默认开启）",delegate(CommandArgs a){
    if(fences.Store==null)return CommandResult.Fail("桌面分区尚未启动。");
    if(!a.IsFlag("on"))return CommandResult.Fail("on 应为 on 或 off。");
    fences.SetDoubleClickHide(a.Flag("on",true));
-   return CommandResult.Success(fences.Store.DoubleClickHide?(fences.DoubleClickRunning?"已开启双击桌面空白处切换页面。":"已开启，但鼠标钩子没有装上，见状态栏。"):"已关闭双击切换页面。");
+   return CommandResult.Success(fences.Store.DoubleClickHide?(fences.DoubleClickRunning?"已开启双击桌面空白处隐藏图标和分区。":"已开启，但鼠标钩子没有装上，见状态栏。"):"已关闭双击隐藏。");
   });
   commands.Register("fence.theme","fence.theme","按当前壁纸重新取色（分区和 theme 数据频道）",delegate(CommandArgs a){var t=UpdateTheme(true);return CommandResult.Success("正在按壁纸重新取色。");});
   commands.Register("fence.refresh","fence.refresh","重新读取桌面和分区文件夹",delegate(CommandArgs a){fences.Refresh();return CommandResult.Success("已刷新，桌面上有 "+fences.DesktopCount+" 项。");});
@@ -133,9 +139,7 @@ public partial class MainWindow {
    trayFences.DropDownItems.Add(new Forms.ToolStripSeparator());
    AddBlockTray(trayFences);
    bool dbl=fences.Store!=null&&fences.Store.DoubleClickHide;
-   trayFences.DropDownItems.Add(new Forms.ToolStripMenuItem("双击桌面空白处切换页面",null,delegate{Run("desktop.double-click",new CommandArgs().Set("on",dbl?"off":"on"));}){Checked=dbl});
-   bool corner=fences.Store!=null&&fences.Store.CornerFlip;
-   trayFences.DropDownItems.Add(new Forms.ToolStripMenuItem("四角拖动翻页",null,delegate{Run("desktop.corner-flip",new CommandArgs().Set("on",corner?"off":"on"));}){Checked=corner});
+   trayFences.DropDownItems.Add(new Forms.ToolStripMenuItem("双击桌面空白处隐藏图标和分区",null,delegate{Run("desktop.double-click",new CommandArgs().Set("on",dbl?"off":"on"));}){Checked=dbl});
    bool unlocked=fences.Store!=null&&fences.Store.Unlocked;
    trayFences.DropDownItems.Add(unlocked?"锁定分区布局":"解锁分区布局",null,delegate{Run("fence.lock",new CommandArgs().Set("on",unlocked?"on":"off"));});
   };

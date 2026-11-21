@@ -323,7 +323,6 @@ public sealed partial class ScenePlayer : IDisposable {
  // ---- Decoration blocks (BelowIcons) drawn by scene/blocks-overlay.js inside this page.
  // JSON array of {key, src, kind, x, y, w, h} in device pixels of this display; re-sent after every navigation.
  string blocksJson="[]";bool blocksInstalled;
- public string BlocksJson {get {return blocksJson;}}
  async Task InstallBlocks(CoreWebView2 core){
   try{
    if(Directory.Exists(BlockFolders.BuiltIn))core.SetVirtualHostNameToFolderMapping(BlockFolders.BuiltInHost,BlockFolders.BuiltIn,CoreWebView2HostResourceAccessKind.Allow);
@@ -337,15 +336,13 @@ public sealed partial class ScenePlayer : IDisposable {
    blocksInstalled=true;
   }catch(Exception ex){Write("BLOCKS "+ex.Message);}
  }
- // Hidden blocks stay loaded (DesktopPages: the Windows page); see __awallBlocksHidden in blocks-overlay.js.
- public bool BlocksHidden;
  public void SetBlocks(string json){blocksJson=String.IsNullOrEmpty(json)?"[]":json;UpdateRecipients();ApplyBlocks();}
  async void ApplyBlocks(){
   if(disposed||!blocksInstalled||View.CoreWebView2==null)return;
   try{
    // Data first: blocks that load afterwards get the current values from the overlay.
    foreach(var pair in data.ToList())await DeliverData(pair.Key,pair.Value);
-   await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocks && window.__awallBlocks("+blocksJson+")");if(BlocksHidden)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksHidden && window.__awallBlocksHidden(true)");if(paused==true)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause(true)");
+   await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocks && window.__awallBlocks("+blocksJson+")");if(paused==true)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause(true)");
   }
   catch(Exception ex){Write("BLOCKS apply "+ex.Message);}
  }

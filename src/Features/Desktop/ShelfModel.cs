@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 
 namespace AWall {
 // 收纳 (shelf, roadmap 7.1 in docs/tasks/desktop.md): the desktop and folders the user adds, sorted into
-// 软件 / 媒体 / 文件 for the launcher panel, the dock and cards. A view only, like fences: nothing is moved.
+// 软件 / 媒体 / 文件 for the shelf panel and cards. A view only, like fences: nothing is moved.
 //   apps  - shortcuts / programs / shell icons on the desktop, plus items added by hand (no other sources)
 //   media - pictures and videos, one group per source (桌面, then added folders)
 //   files - folders and every other file, one group per source
@@ -35,8 +35,6 @@ public sealed class ShelfStore {
  public static readonly string[] AppExtensions={".lnk",".url",".exe",".appref-ms"};
  public static readonly string[] MediaExtensions={".jpg",".jpeg",".png",".gif",".bmp",".webp",".heic",".svg",".tif",".tiff",".mp4",".mkv",".mov",".avi",".webm",".wmv",".m4v"};
  public List<ShelfCategory> Categories=new List<ShelfCategory>();
- public List<string> Dock=new List<string>(); // pinned paths, in order
- public bool DockAutoHide;
  public string Path;
 
  public ShelfStore(){
@@ -90,7 +88,6 @@ public sealed class ShelfStore {
   bool dirty=false;
   Func<List<string>,bool> fix=delegate(List<string> list){bool any=false;for(int i=0;i<list.Count;i++)if(String.Equals(list[i],from,StringComparison.OrdinalIgnoreCase)){list[i]=to;any=true;}return any;};
   foreach(var c in Categories){if(fix(c.Added))dirty=true;foreach(var s in c.Sections)if(fix(s.Items))dirty=true;}
-  if(fix(Dock))dirty=true;
   return dirty;
  }
 
@@ -100,8 +97,7 @@ public sealed class ShelfStore {
    if(!File.Exists(path))return store;
    var j=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
    if(j==null)return store;
-   object v;store.Dock=Strings(j,"dock").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-   if(j.TryGetValue("dockAutoHide",out v)&&v is bool)store.DockAutoHide=(bool)v;
+   object v;
    var cats=j.TryGetValue("categories",out v)?v as Dictionary<string,object>:null;
    if(cats!=null)foreach(var c in store.Categories){
     var d=cats.TryGetValue(c.Id,out v)?v as Dictionary<string,object>:null;if(d==null)continue;
@@ -121,7 +117,7 @@ public sealed class ShelfStore {
    {"sections",c.Sections.Select(s=>new Dictionary<string,object>{{"id",s.Id},{"title",s.Title},{"items",s.Items}}).ToList()}};
   Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
   string temp=Path+".tmp";
-  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"categories",cats},{"dock",Dock},{"dockAutoHide",DockAutoHide}}));
+  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"categories",cats}}));
   if(File.Exists(Path))File.Replace(temp,Path,null);else File.Move(temp,Path);
  }
  static string Str(Dictionary<string,object> d,string k){object v;return d.TryGetValue(k,out v)&&v!=null?Convert.ToString(v):null;}

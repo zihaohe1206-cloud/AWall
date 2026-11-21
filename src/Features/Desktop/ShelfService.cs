@@ -6,7 +6,7 @@ using System.Windows.Threading;
 
 namespace AWall {
 // 收纳 controller: loads shelf.json, keeps a cached listing of the desktop and of every source folder, and
-// answers groups / search for the panel, the dock and cards. Folder listings are read lazily: a watcher
+// answers groups / search for the panel and cards. Folder listings are read lazily: a watcher
 // only marks a listing stale, and nothing is re-read until someone asks (docs/ARCHITECTURE.md 开销原则).
 public sealed class ShelfService {
  sealed class Listing {public List<DesktopEntry> Entries;public bool Stale=true;}
@@ -90,41 +90,6 @@ public sealed class ShelfService {
    }
   }
   return hits.OrderBy(h=>h.Entry.Name.StartsWith(query,StringComparison.CurrentCultureIgnoreCase)?0:1).Take(limit>0?limit:int.MaxValue).ToList();
- }
-
- // ---- Dock
- public IList<DesktopEntry> DockEntries(){
-  if(!started)return new List<DesktopEntry>();
-  return Store.Dock.Select(ShellItems.Entry).Where(e=>e!=null).ToList();
- }
- public string PinDock(string path,int index){return StoreDock(path,index,false,false);}
- public string UnpinDock(string path){return StoreDock(path,-1,true,true);}
- public string MoveDock(string path,int index){return StoreDock(path,index,true,false);}
- string StoreDock(string path,int index,bool mustExist,bool remove){
-  if(!started)return "收纳尚未启动。";
-  if(String.IsNullOrWhiteSpace(path))return "缺少路径。";
-  if(!path.StartsWith("::"))try{path=Path.GetFullPath(path);}catch{return "路径无效："+path;}
-  var dock=new List<string>(Store.Dock);
-  int from=dock.FindIndex(x=>String.Equals(x,path,StringComparison.OrdinalIgnoreCase));
-  if(from<0){
-   if(mustExist)return "程序坞中没有这一项："+path;
-   var entry=ShellItems.Entry(path);if(entry==null)return "找不到："+path;
-   path=entry.Path;
-  }
-  if(from>=0){path=dock[from];dock.RemoveAt(from);}
-  if(!remove)dock.Insert(index<0||index>dock.Count?dock.Count:index,path);
-  var previous=Store.Dock;
-  Store.Dock=dock;
-  try{Store.Save();}
-  catch(Exception e){Store.Dock=previous;return "程序坞保存失败："+e.Message;}
-  Raise();return null;
- }
- public void SetDockAutoHide(bool on){
-  if(!started||Store.DockAutoHide==on)return;
-  Store.DockAutoHide=on;
-  try{Store.Save();}
-  catch(Exception e){Store.DockAutoHide=!on;Say("程序坞设置保存失败："+e.Message);return;}
-  Raise();
  }
 
  // ---- Editing. Each returns null on success, or a message saying why not.

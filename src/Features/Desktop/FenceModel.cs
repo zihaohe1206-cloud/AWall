@@ -79,7 +79,6 @@ public sealed class FenceStore {
  public List<FenceConfig> Fences=new List<FenceConfig>();
  public bool Unlocked; // layout editing allowed (move / resize); locked by default
  public bool DoubleClickHide=true; // double-click on empty desktop flips the page
- public bool CornerFlip=true;
  public bool ExplorerMenu=true; // "编辑桌面（AWall）" in Explorer's desktop right-click menu
  public string Path;
  public FenceConfig Find(string id){return Fences.FirstOrDefault(x=>String.Equals(x.Id,id,StringComparison.OrdinalIgnoreCase));}
@@ -95,7 +94,6 @@ public sealed class FenceStore {
    if(j==null)return store;
    object v;store.Unlocked=j.TryGetValue("unlocked",out v)&&v is bool&&(bool)v;
    if(j.TryGetValue("doubleClickHide",out v)&&v is bool)store.DoubleClickHide=(bool)v;
-   if(j.TryGetValue("cornerFlip",out v)&&v is bool)store.CornerFlip=(bool)v;
    if(j.TryGetValue("explorerMenu",out v)&&v is bool)store.ExplorerMenu=(bool)v;
    var list=j.TryGetValue("fences",out v)?v as ArrayList:null;
    if(list!=null)foreach(var o in list){
@@ -124,7 +122,7 @@ public sealed class FenceStore {
    {"rule",new Dictionary<string,object>{{"ext",f.Rule.Extensions},{"keywords",f.Rule.Keywords},{"days",f.Rule.Days}}}}).ToList();
   Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
   string temp=Path+".tmp";
-  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"unlocked",Unlocked},{"doubleClickHide",DoubleClickHide},{"cornerFlip",CornerFlip},{"explorerMenu",ExplorerMenu},{"fences",list}}));
+  File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"version",1},{"unlocked",Unlocked},{"doubleClickHide",DoubleClickHide},{"explorerMenu",ExplorerMenu},{"fences",list}}));
   if(File.Exists(Path))File.Replace(temp,Path,null);else File.Move(temp,Path);
  }
  internal static Dictionary<string,object> StyleData(FenceStyle style){

@@ -29,6 +29,7 @@ public partial class MainWindow : Window {
  CheckBox pauseCovered=new CheckBox(){Content="全屏应用时暂停",IsChecked=true};
  List<Item> items=new List<Item>();
  Forms.NotifyIcon tray; bool exiting; bool testMode;
+ readonly bool openShelfOnStart;
  string data=AppPaths.Data;
  // Wallpaper root: <project>\library\wallpapers; shared assets stay in library\we-assets.
  string root=AppPaths.DefaultWallpaperRoot;
@@ -37,7 +38,8 @@ public partial class MainWindow : Window {
  CheckBox autostartSwitch=new CheckBox(){Content="开机自动启动"},rotationSwitch=new CheckBox(){Content="轮播"};
  Button rotationItemButton,rotationIntervalButton,rotationOrderButton,videoBackendButton; TextBlock settingsHint; Forms.ToolStripMenuItem trayNext;
  bool started,autostartLaunch;
- public MainWindow(bool test,bool autostart=false) {
+ public MainWindow(bool test,bool autostart=false,bool openShelf=false) {
+  openShelfOnStart=openShelf;
   testMode=test; autostartLaunch=autostart&&!test; Directory.CreateDirectory(data); HookWallpaper(); RegisterCommands(); LoadLibraryRoot(); wallpaper.LibraryRoot=root; LoadVideoBackend(); wallpaper.LoadSettings(); Title="AWall · 轻量动态壁纸"; Width=1080; Height=760; MinWidth=880; MinHeight=640; WindowStartupLocation=WindowStartupLocation.CenterScreen;
   string themeError;var styles=Theme.Load(out themeError);themeMode=LoadThemeMode();darkNow=ResolveDark();
   var resources=new ResourceDictionary();resources.MergedDictionaries.Add(Theme.Palette(darkNow));resources.MergedDictionaries.Add(styles);Resources=resources;
@@ -115,7 +117,7 @@ public partial class MainWindow : Window {
   Fg(status,"Muted"); status.FontSize=12; status.TextTrimming=TextTrimming.CharacterEllipsis; status.VerticalAlignment=VerticalAlignment.Center; statusBar.Children.Add(status);
   library.SelectionChanged+=delegate{ShowDetail(library.SelectedItem as Item);UpdateActionButtons();};
   BuildTray(test); Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){if(!exiting){e.Cancel=true;Hide();}};
-  SourceInitialized+=delegate{var handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(handle).AddHook(ShellMessageWithPages);windowHandle=handle;Theme.TitleBar(handle,darkNow);};
+  SourceInitialized+=delegate{var handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(handle).AddHook(ShellMessage);windowHandle=handle;Theme.TitleBar(handle,darkNow);};
   // A second launch (desktop icon, Start menu) signals this event instead of showing a message box.
   if(!test&&Program.ShowSignal!=null)System.Threading.ThreadPool.RegisterWaitForSingleObject(Program.ShowSignal,delegate{Dispatcher.BeginInvoke(new Action(ShowMain));},null,-1,false);
   SystemEvents.UserPreferenceChanged+=PreferenceChanged;
@@ -130,12 +132,14 @@ public partial class MainWindow : Window {
   if(started)return;started=true;
   if(testMode){Hide();var a=Environment.GetCommandLineArgs();int at=Array.IndexOf(a,"--test-file");if(at>=0&&at+1<a.Length){string f=Path.GetFullPath(a[at+1]);items=new List<Item>{new Item(){Title=Path.GetFileName(f),Type=Item.TypeOf(f),File=f,Preview=""}};Bind();library.SelectedIndex=0;}if(a.Contains("--test-shelf"))TestShelf();else if(a.Contains("--test-data"))TestData();else if(a.Contains("--test-blocks"))TestBlocks();else if(a.Contains("--test-fences"))TestFences();else if(a.Contains("--test-desktop"))TestDesktop();else if(a.Contains("--test-transitions"))TestTransitions();else if(a.Contains("--test-library"))TestLibrary();else RunTest();return;}
   if(DesktopIcons.RecoverAfterCrash())SetStatus("上次 AWall 隐藏桌面图标后异常退出，已恢复桌面图标。");
-  if(Taskbar.RecoverAfterCrash())SetStatus("上次 AWall 隐藏任务栏后异常退出，已恢复任务栏。");
+  if(Taskbar.RecoverAfterCrash())SetStatus("已恢复旧版 AWall 隐藏的任务栏。");
   StartFences();
+  try{ShelfShortcut.Ensure();}catch(Exception e){SetStatus("收纳快捷方式创建失败："+e.Message);}
+  if(openShelfOnStart)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal,new Action(delegate{Run("shelf.open");}));
   RepairAutostart();wallpaper.ResetRotationClock();
   if(autostartLaunch)RestoreAfterLogin();else RestoreLayout();
  }
- // --autostart: create the window handle (tray, shell hooks) without showing the window.
+ // Create the window handle (tray, shell hooks) without showing the main window.
  public void StartHidden(){new WindowInteropHelper(this).EnsureHandle();Dispatcher.BeginInvoke(new Action(Startup));}
  Border Card(double padding){return SurfaceColors(new Border(){BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(padding)});}
  static Border SurfaceColors(Border border){border.SetResourceReference(Border.BackgroundProperty,"Surface");border.SetResourceReference(Border.BorderBrushProperty,"Line");return border;}
@@ -255,6 +259,6 @@ public partial class MainWindow : Window {
   if(tray!=null)tray.Text=Shorten("AWall · "+text,63);
  }
  void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();System.IO.File.AppendAllText(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}
- void Exit(){exiting=true;if(pages!=null)pages.Stop();if(!testMode)Taskbar.Restore();StopFrontend();if(scenes!=null)scenes.Stop();if(corners!=null)corners.Dispose();if(reveal!=null)reveal.Dispose();fences.Stop();shelf.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
+ void Exit(){exiting=true;StopFrontend();if(scenes!=null)scenes.Stop();if(reveal!=null)reveal.Dispose();fences.Stop();shelf.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
 }
 }

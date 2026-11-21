@@ -50,14 +50,13 @@
   }
 
   if (window.__awallBlocks) return;
-  var root = null, list = [], paused = false, hidden = false, store = {}, delivered = {};
+  var root = null, list = [], paused = false, store = {}, delivered = {};
   window.__awallDataStore = store;
   function ensure() {
     if (root && root.isConnected) return root;
     root = document.createElement('div');
     root.id = '__awall_blocks';
     root.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647;overflow:hidden;contain:strict;color-scheme:normal;background:transparent;';
-    if (hidden) root.style.visibility = 'hidden';
     (document.body || document.documentElement).appendChild(root);
     return root;
   }
@@ -125,15 +124,6 @@
     var n = 0;
     for (var i = 0; i < root.children.length; i++) if (root.children[i].dataset.loaded === '1') n++;
     return n === list.length && root.children.length === list.length;
-  };
-  // The Windows page hides the blocks without unloading them, so coming back is instant.
-  window.__awallBlocksHidden = function (h) {
-    hidden = !!h;
-    if (root) {
-      root.style.visibility = hidden ? 'hidden' : '';
-      for (var i = 0; i < root.children.length; i++) post(root.children[i], hidden || paused);
-    }
-    return hidden;
   };
   window.__awallBlocksPause = function (p) {
     paused = !!p;

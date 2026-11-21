@@ -4,7 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 
 namespace AWall {
-// 收纳 (Features/Desktop/ShelfService): commands. The panel (7.2), dock (7.3) and cards (7.4) call these.
+// 收纳 (Features/Desktop/ShelfService): commands for the panel and cards.
 public partial class MainWindow {
  readonly ShelfService shelf=new ShelfService();
  void StartShelf(){
@@ -14,30 +14,11 @@ public partial class MainWindow {
  static Dictionary<string,object> EntryData(DesktopEntry e){
   return new Dictionary<string,object>{{"name",e.Name},{"path",e.Path},{"folder",e.IsFolder},{"virtual",e.IsVirtual}};
  }
- CommandResult CmdEditDock(CommandArgs a,Func<string,int,string> edit,bool requireIndex){
-  int index=-1;
-  if((requireIndex||a.Has("index"))&&!int.TryParse(a.Get("index"),out index))return CommandResult.Fail("index 应为整数。");
-  var error=edit(a.Get("path"),index);return error==null?CommandResult.Success("已更新程序坞。"):CommandResult.Fail(error);
- }
  const string CategoryUsage="category=apps|media|files";
  void RegisterShelfCommands(){
-  commands.Register("shelf.dock.list","shelf.dock.list","列出程序坞固定项和自动隐藏设置",delegate(CommandArgs a){
-   if(!shelf.Started)return CommandResult.Fail("收纳尚未启动。");
-   var entries=shelf.DockEntries();
-   return CommandResult.Success("程序坞有 "+entries.Count+" 项。",new Dictionary<string,object>{
-    {"items",entries.Select(EntryData).ToList()},{"paths",shelf.Store.Dock},{"autoHide",shelf.Store.DockAutoHide}});
-  });
-  commands.Register("shelf.dock.pin","shelf.dock.pin path=<路径> [index=]","把项目固定到程序坞，序号从 0 开始",delegate(CommandArgs a){return CmdEditDock(a,shelf.PinDock,false);});
-  commands.Register("shelf.dock.unpin","shelf.dock.unpin path=<路径>","从程序坞取消固定",delegate(CommandArgs a){
-   var error=shelf.UnpinDock(a.Get("path"));return error==null?CommandResult.Success("已取消固定。"):CommandResult.Fail(error);
-  });
-  commands.Register("shelf.dock.move","shelf.dock.move path=<路径> index=","调整程序坞顺序，序号从 0 开始",delegate(CommandArgs a){return CmdEditDock(a,shelf.MoveDock,true);});
-  commands.Register("shelf.dock.autohide","shelf.dock.autohide on=on|off","设置程序坞自动隐藏",delegate(CommandArgs a){
-   if(!shelf.Started)return CommandResult.Fail("收纳尚未启动。");
-   if(!a.IsFlag("on"))return CommandResult.Fail("on 应为 on 或 off。");
-   bool on=a.Flag("on",false);shelf.SetDockAutoHide(on);
-   if(shelf.Store.DockAutoHide!=on)return CommandResult.Fail("程序坞设置保存失败。");
-   return CommandResult.Success(on?"已开启程序坞自动隐藏。":"已关闭程序坞自动隐藏。");
+  commands.Register("shelf.shortcut","shelf.shortcut","重新创建开始菜单的 AWall 收纳快捷方式",delegate(CommandArgs a){
+   try{string path=ShelfShortcut.Ensure(true);return CommandResult.Success(path,new Dictionary<string,object>{{"path",path}});}
+   catch(Exception e){return CommandResult.Fail("收纳快捷方式创建失败："+e.Message);}
   });
   commands.Register("shelf.list","shelf.list [category=apps|media|files] [items=on|off]","列出收纳的类别、来源和小标题分区（items=on 时带上每组的项目）",delegate(CommandArgs a){
    if(!shelf.Started)return CommandResult.Fail("收纳尚未启动。");

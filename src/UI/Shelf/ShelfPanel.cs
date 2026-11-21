@@ -28,7 +28,7 @@ public sealed class ShelfPanel : Window {
  bool dragging;
  Border selected;
  public IntPtr Handle {get;private set;}
- public Func<System.Drawing.Rectangle> Anchor; // the dock's bounds (pixels); the panel opens above it
+
 
  public ShelfPanel(ShelfService shelf){
   this.shelf=shelf;
@@ -69,22 +69,21 @@ public sealed class ShelfPanel : Window {
   shelf.Changed+=delegate{if(IsVisible)Rebuild();};
   Paint();
  }
- void RoundWindow(){if(Handle==IntPtr.Zero)return;double s=Glass.Scale;Glass.Round(Handle,(int)Math.Round(ActualWidth*s),(int)Math.Round(ActualHeight*s),(int)Math.Round(22*s));}
+ void RoundWindow(){glass.Refresh();}
 
  // ---- Open / close
  DateTime hiddenAt=DateTime.MinValue;
- // A click on the dock first deactivates (and hides) the panel; that same click must not reopen it.
+ // A click on the taskbar icon first deactivates (and hides) the panel; that same click must not reopen it.
  public void Toggle(){if(IsVisible)Hide();else if((DateTime.UtcNow-hiddenAt).TotalMilliseconds>400)Open(null);}
  public void Open(string inCategory){
   if(inCategory!=null&&shelf.Store.Find(inCategory)!=null)category=inCategory;
-  double s=Glass.Scale;
-  var anchor=Anchor==null?System.Drawing.Rectangle.Empty:Anchor();
-  var screen=anchor.IsEmpty?Forms.Screen.PrimaryScreen:Forms.Screen.FromRectangle(anchor);
-  var area=screen.WorkingArea;
-  double w=Math.Min(820,area.Width/s-32),h=Math.Min(580,(anchor.IsEmpty?area.Bottom:anchor.Top)/s-area.Top/s-24);
-  Width=w;Height=Math.Max(320,h);
-  Left=(area.Left+area.Width/2.0)/s-Width/2;
-  Top=(anchor.IsEmpty?area.Bottom/s-Height-24:anchor.Top/s-Height-12);
+  // Opens next to the taskbar, centred on where the pointer is (the pinned "AWall 收纳" icon was just clicked).
+  double s=Glass.Scale;var cursor=Forms.Cursor.Position;
+  var screen=Forms.Screen.FromPoint(cursor);var area=screen.WorkingArea;var full=screen.Bounds;
+  Width=Math.Min(820,area.Width/s-32);Height=Math.Max(320,Math.Min(580,area.Height/s-32));
+  double x=cursor.X/s-Width/2;Left=Math.Max(area.Left/s+12,Math.Min(x,area.Right/s-Width-12));
+  bool top=area.Top>full.Top&&area.Bottom>=full.Bottom;// taskbar at the top edge
+  Top=top?area.Top/s+12:area.Bottom/s-Height-12;
   search.Text="";Paint();Rebuild();
   Show();Activate();search.Focus();RoundWindow();
  }
@@ -202,8 +201,6 @@ public sealed class ShelfPanel : Window {
   var menu=new ContextMenu();
   menu.Items.Add(Item("打开",delegate{OpenEntry(e);}));
   if(!e.IsVirtual)menu.Items.Add(Item("在资源管理器中显示",delegate{try{System.Diagnostics.Process.Start("explorer.exe","/select,\""+e.Path+"\"");}catch{}}));
-  bool pinned=shelf.Store.Dock.Any(x=>String.Equals(x,e.Path,StringComparison.OrdinalIgnoreCase));
-  menu.Items.Add(Item(pinned?"从程序坞移除":"固定到程序坞",delegate{var err=pinned?shelf.UnpinDock(e.Path):shelf.PinDock(e.Path,-1);if(err!=null)Say(err);}));
   menu.Items.Add(new Separator());
   var into=new MenuItem(){Header="放入小标题"};var c=shelf.Store.Find(cat);
   if(c!=null)foreach(var sec in c.Sections){var id=sec.Id;into.Items.Add(Item(sec.Title,delegate{var err=shelf.AddItem(cat,e.Path,id);if(err!=null)Say(err);}));}
