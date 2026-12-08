@@ -28,6 +28,10 @@ public sealed class IdleOverlay : IDisposable {
  readonly DispatcherTimer stageTimer=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(10)};
  readonly List<OverlayWindow> windows=new List<OverlayWindow>();
 
+ readonly uint[] gamepadPackets=new uint[4];
+ readonly bool[] gamepadKnown=new bool[4];
+ DateTime lastGamepadActivityUtc=DateTime.MinValue;
+
  bool enabled,locked,staging,visible,manualTrigger,baselineCaptured,disposed;
  int minutes=5;
  uint triggerInputTick,baselineInputTick,dismissedInputTick;
@@ -67,7 +71,7 @@ public sealed class IdleOverlay : IDisposable {
 
  void SyncTimer(){
   if(disposed||TestMode){idleTimer.Stop();return;}
-  if(enabled)idleTimer.Start();else idleTimer.Stop();
+  if(enabled){idleTimer.Interval=TimeSpan.FromSeconds(1);idleTimer.Start();}else idleTimer.Stop();
  }
 
  public void SetEnabled(bool on){
@@ -123,16 +127,43 @@ public sealed class IdleOverlay : IDisposable {
   return (int)(elapsed/1000u);
  }
 
- void CheckIdle(){
-  if(disposed||!enabled||staging||visible||locked)return;
-  if(wallpaper.Layout.Count==0||wallpaper.Loading||wallpaper.Paused)return;
-  if(Native.FullScreenAppRunning)return;
-  uint tick=LastInputTick();
-  if(hasDismissedTick&&tick==dismissedInputTick)return;
-  if(IdleSeconds()>=minutes*60){
-   hasDismissedTick=false;
-   ShowInternal(false);
+ bool PollGamepadActive(){
+  bool active=false;
+  for(uint i=0;i<4;i++){
+   uint packet;bool engaged;
+   if(!Native.TryGetGamepad(i,out packet,out engaged)){gamepadKnown[i]=false;continue;}
+   if(engaged||(gamepadKnown[i]&&gamepadPackets[i]!=packet))active=true;
+   gamepadPackets[i]=packet;
+   gamepadKnown[i]=true;
   }
+  if(active)lastGamepadActivityUtc=DateTime.UtcNow;
+  return active;
+ }
+
+ void SetNextIdleCheck(int seconds){
+  int clamped=Math.Max(1,Math.Min(15,seconds));
+  if((int)idleTimer.Interval.TotalSeconds!=clamped)idleTimer.Interval=TimeSpan.FromSeconds(clamped);
+ }
+
+ void CheckIdle(){
+  if(disposed||!enabled||staging||visible||locked){SetNextIdleCheck(5);return;}
+  int threshold=minutes*60;
+  uint tick=LastInputTick();
+  if(hasDismissedTick&&tick==dismissedInputTick){SetNextIdleCheck(5);return;}
+  int inputIdle=IdleSeconds();
+  int gamepadIdle=lastGamepadActivityUtc==DateTime.MinValue?int.MaxValue:(int)(DateTime.UtcNow-lastGamepadActivityUtc).TotalSeconds;
+  int idle=Math.Min(inputIdle,gamepadIdle);
+  int remaining=threshold-idle;
+  // While user is active, sleep up to 15s between checks and skip heavier probes completely.
+  if(remaining>15){SetNextIdleCheck(remaining);return;}
+  if(PollGamepadActive()){SetNextIdleCheck(15);return;}
+  if(remaining>0){SetNextIdleCheck(remaining);return;}
+  // Idle threshold reached: avoid interrupting video playback, games, or fullscreen apps.
+  if(wallpaper.Layout.Count==0||wallpaper.Loading||wallpaper.Paused){SetNextIdleCheck(5);return;}
+  if(Native.FullScreenAppRunning||Native.ForegroundCoversAnyScreen()||Native.DisplayRequired){SetNextIdleCheck(3);return;}
+  hasDismissedTick=false;
+  SetNextIdleCheck(5);
+  ShowInternal(false);
  }
 
  public bool ShowNow(out string error){

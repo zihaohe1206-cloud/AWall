@@ -317,16 +317,7 @@ public partial class WallpaperService {
 
  // ---- Every 2 s: pause rules, desktop health, recovery
  bool ForegroundCoversDesktop(){
-  if(!pauseWhenCovered)return false;
-  IntPtr foreground=Native.GetForegroundWindow();
-  var className=new StringBuilder(256);Native.GetClassName(foreground,className,256);
-  Native.Rect rect;
-  if(!Native.GetWindowRect(foreground,out rect)||Native.IsIconic(foreground)||
-   className.ToString()=="Progman"||className.ToString()=="WorkerW")return false;
-  return Forms.Screen.AllScreens.Any(screen=>{
-   var bounds=screen.Bounds;
-   return rect.Left<=bounds.Left&&rect.Top<=bounds.Top&&rect.Right>=bounds.Right&&rect.Bottom>=bounds.Bottom;
-  });
+  return pauseWhenCovered&&Native.ForegroundCoversAnyScreen();
  }
  internal void Tick(){Tick(ForegroundCoversDesktop());}
  internal void Tick(bool covered){try{

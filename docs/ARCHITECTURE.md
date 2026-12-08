@@ -23,7 +23,8 @@ AWall 是 Windows 轻量动态桌面壁纸工具，聚焦壁纸播放与管理�
 - **默认关闭**，通过主界面开关、托盘菜单或 `overlay.set on=on|off` 控制，持久化在 `settings.ini`（`idleOverlay` / `idleOverlayMinutes`）。
 - 静态图片 / 快照屏直接用 WPF `Image` 显示，动态壁纸先在屏外预加载首帧就绪后再置顶显示，避免黑屏闪烁。
 - 遮罩显示期间，通过 `WallpaperService.SetOverlayActive(true)` 自动暂停底层桌面播放器并延后轮播，避免双份解码开销。
-- 通过 `GetLastInputInfo` 监测用户输入：任意按键、鼠标点击、滚轮或 ≥ 8 像素的鼠标移动立即关闭遮罩并恢复底层壁纸；系统锁屏、全屏应用运行或显示器拓扑变化时不触发或自动关闭。
+- 通过 `GetLastInputInfo` 监测键鼠闲置，动态拉长轮询间隔（活跃时最长每 15 秒仅做一次轻量查询），并在接近阈值时检查 XInput 手柄状态；达到阈值后再核对是否处于独占全屏（`SHQueryUserNotificationState`）、无边框全屏（`ForegroundCoversAnyScreen`）或播放视频保持屏幕常亮（`CallNtPowerInformation(SystemExecutionState)` 的 `ES_DISPLAY_REQUIRED`）——因此看视频（含窗口播放）和玩游戏均不弹出，纯音频播放仍可正常弹出。
+- 遮罩弹出后，任意按键、鼠标点击、滚轮或 ≥ 8 像素的鼠标移动立即关闭遮罩并恢复底层壁纸；系统锁屏或显示器拓扑变化时自动关闭。
 
 ## 3. 桌面图标显隐（`Platform/DesktopIcons.cs`）
 
