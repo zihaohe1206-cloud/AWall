@@ -28,51 +28,57 @@ public sealed class ScenePlayer : IDisposable {
   "--disable-features=CalculateNativeWinOcclusion,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication,BackForwardCache,SpareRendererForSitePerProcess "+
   "--disable-background-networking --disable-component-update --disable-sync --disable-default-apps --disable-extensions --disable-domain-reliability --disable-client-side-phishing-detection --disable-speech-api --no-first-run --mute-audio";
 
+ // Each environment is a slot with its own reference count. New players join the current slot.
+ // A slot whose browser refuses new controllers (ERROR_INVALID_STATE, seen intermittently while
+ // another WebView in it is alive) is retired: later players get a fresh slot in another profile
+ // folder, and the retired one is drained once its last player is gone.
+ sealed class EnvSlot {public Task<CoreWebView2Environment> Task;public string Profile;public int Refs;public bool Retired,Drained;}
  static readonly object envLock=new object();
- static CoreWebView2Environment sharedEnv;
- static Task<CoreWebView2Environment> sharedEnvTask;
- static string sharedEnvProfile;
- static int sharedEnvRefs;
- static readonly HashSet<string> drainingProfiles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+ static EnvSlot currentEnv;
+ // Profile folders owned by a live or still-exiting browser process.
+ static readonly HashSet<string> busyProfiles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
- static Task<CoreWebView2Environment> AcquireEnvironment(){
+ static EnvSlot AcquireEnvironment(){
   lock(envLock){
-   if(sharedEnv!=null){sharedEnvRefs++;return Task.FromResult(sharedEnv);}
-   if(sharedEnvTask!=null&&!sharedEnvTask.IsFaulted&&!sharedEnvTask.IsCanceled){sharedEnvRefs++;return sharedEnvTask;}
+   if(currentEnv!=null&&!currentEnv.Retired){currentEnv.Refs++;return currentEnv;}
    string root=Path.Combine(AppPaths.Data,"WebView2");
-   int slot=0;string profile;
-   do{profile=Path.Combine(root,"shared-"+slot++);}while(drainingProfiles.Contains(profile));
-   sharedEnvProfile=profile;
-   sharedEnvRefs++;
-   var task=CoreWebView2Environment.CreateAsync(null,profile,new CoreWebView2EnvironmentOptions(WebViewArgs));
-   sharedEnvTask=task;
-   task.ContinueWith(t=>{
+   int n=0;string profile;
+   do{profile=Path.Combine(root,"shared-"+n++);}while(busyProfiles.Contains(profile));
+   busyProfiles.Add(profile);
+   var slot=new EnvSlot(){Profile=profile,Refs=1};
+   slot.Task=CoreWebView2Environment.CreateAsync(null,profile,new CoreWebView2EnvironmentOptions(WebViewArgs));
+   currentEnv=slot;
+   slot.Task.ContinueWith(t=>{
+    if(t.Status==TaskStatus.RanToCompletion)return;
     lock(envLock){
-     if(sharedEnvTask!=task)return;
-     if(t.Status==TaskStatus.RanToCompletion){
-      if(sharedEnvRefs>0)sharedEnv=t.Result;
-      else DrainEnvironment(t.Result,profile);
-     }else{
-      sharedEnvTask=null;sharedEnvProfile=null;
-     }
+     slot.Retired=true;slot.Drained=true;
+     if(currentEnv==slot)currentEnv=null;
+     busyProfiles.Remove(slot.Profile);
     }
-   });
-   return task;
+   },TaskContinuationOptions.ExecuteSynchronously);
+   return slot;
   }
  }
 
- static void ReleaseEnvironment(CoreWebView2Environment env){
-  CoreWebView2Environment toDrain=null;string drainProfile=null;
+ // Stops new players from joining this slot. Players already in it keep running.
+ static void RetireEnvironment(EnvSlot slot){
+  lock(envLock){slot.Retired=true;if(currentEnv==slot)currentEnv=null;}
+ }
+
+ static void ReleaseEnvironment(EnvSlot slot){
+  if(slot==null)return;
   lock(envLock){
-   if(sharedEnvRefs>0)sharedEnvRefs--;
-   if(sharedEnvRefs==0){
-    toDrain=sharedEnv??env;
-    drainProfile=sharedEnvProfile;
-    sharedEnv=null;sharedEnvTask=null;sharedEnvProfile=null;
-    if(toDrain!=null&&drainProfile!=null)drainingProfiles.Add(drainProfile);
-   }
+   if(slot.Refs>0)slot.Refs--;
+   if(slot.Refs>0||slot.Drained)return;
+   slot.Drained=true;
+   if(currentEnv==slot)currentEnv=null;
   }
-  if(toDrain!=null&&drainProfile!=null)DrainEnvironment(toDrain,drainProfile);
+  // Drain once creation finished (inline if it already has). ExecuteSynchronously keeps this on the
+  // UI thread that disposes players / completes CreateAsync, where WebView2 objects must be used.
+  slot.Task.ContinueWith(t=>{
+   if(t.Status==TaskStatus.RanToCompletion)DrainEnvironment(t.Result,slot.Profile);
+   else lock(envLock)busyProfiles.Remove(slot.Profile);
+  },TaskContinuationOptions.ExecuteSynchronously);
  }
 
  static void DrainEnvironment(CoreWebView2Environment env,string profile){
@@ -81,7 +87,7 @@ public sealed class ScenePlayer : IDisposable {
   Action release=delegate{
    if(Interlocked.Exchange(ref done,1)!=0)return;
    if(fallback!=null)try{fallback.Dispose();}catch{}
-   lock(envLock)drainingProfiles.Remove(profile);
+   lock(envLock)busyProfiles.Remove(profile);
   };
   fallback=new Timer(delegate{release();},null,15000,Timeout.Infinite);
   try{env.BrowserProcessExited+=delegate{release();};}catch{release();}
@@ -146,14 +152,14 @@ public sealed class ScenePlayer : IDisposable {
  string log;
  IntPtr hostHwnd;
  int hostW=1,hostH=1;
- bool disposed,booted,mediaMapped,pauseBusy,propsBusy,occluded,suspended,usesNativeVideo,envAcquired;
+ bool disposed,booted,mediaMapped,pauseBusy,propsBusy,occluded,suspended,usesNativeVideo;
  bool? paused,appliedPause;
  double lastPtrU=-1,lastPtrV=-1;
  DispatcherTimer suspendTimer;
 
  MpvPlayer mpv;
  MfVideoPlayer nativeVideo;
- CoreWebView2Environment environment;
+ EnvSlot envSlot;
  CoreWebView2Controller controller;
  CoreWebView2 core;
 
@@ -250,14 +256,24 @@ public sealed class ScenePlayer : IDisposable {
 
  async Task InitializeWebView(){
   try{
-   Write("INIT acquire-shared-environment");
-   var env=await AcquireEnvironment();
-   envAcquired=true;
-   environment=env;
-   if(disposed)return;
-
-   Write("INIT create-controller "+hostW+"x"+hostH);
-   var ctrl=await env.CreateCoreWebView2ControllerAsync(hostHwnd);
+   CoreWebView2Controller ctrl=null;
+   for(int attempt=1;ctrl==null;attempt++){
+    Write("INIT acquire-shared-environment");
+    var slot=AcquireEnvironment();
+    envSlot=slot;
+    var env=await slot.Task;
+    if(disposed)return;
+    Write("INIT create-controller "+hostW+"x"+hostH+" profile="+Path.GetFileName(slot.Profile));
+    try{ctrl=await env.CreateCoreWebView2ControllerAsync(hostHwnd);}
+    catch(System.Runtime.InteropServices.COMException ex){
+     // 0x8007139F ERROR_INVALID_STATE: this browser refuses new controllers. Retire it and retry once in a fresh one.
+     if(ex.HResult!=unchecked((int)0x8007139F)||attempt>=2)throw;
+     Write("INIT environment refused controller (0x8007139F); retrying in a fresh environment");
+     RetireEnvironment(slot);
+     if(envSlot==slot){envSlot=null;ReleaseEnvironment(slot);}
+     if(disposed)return;
+    }
+   }
    if(disposed){try{ctrl.Close();}catch{}return;}
    controller=ctrl;
    controller.DefaultBackgroundColor=Color.Black;
@@ -674,8 +690,8 @@ public sealed class ScenePlayer : IDisposable {
   try{if(nativeVideo!=null){nativeVideo.Dispose();nativeVideo=null;}}catch{}
   var ctrl=controller;controller=null;core=null;
   if(ctrl!=null)try{ctrl.Close();}catch{}
-  var env=environment;environment=null;
-  if(envAcquired){envAcquired=false;ReleaseEnvironment(env);}
+  var slot=envSlot;envSlot=null;
+  ReleaseEnvironment(slot);
  }
 }
 }

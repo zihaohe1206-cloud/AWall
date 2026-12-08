@@ -20,7 +20,7 @@ AWall 是 Windows 轻量动态桌面壁纸工具，聚焦壁纸播放与管理�
   - **主进程瘦身**：启用 Per-Monitor V2 DPI 感知，管理界面 WPF 采用 `RenderMode.SoftwareOnly`，避免在主进程加载 150–350 MB 独立显卡 D3D9 驱动堆；隐藏到托盘后释放预览图与缩略图缓存并修剪工作集。
   - **纯 Win32 宿主**：`Player`（`NativeHostWindow`）、`TransitionCover` 与 `IdleOverlay` 均采用纯 Win32 窗口（物理像素精确布局，无 WPF 全屏 MIL 渲染目标与 DPI 过分配）。
   - **MP4 默认原生硬解**：`MfVideoPlayer` 通过 Windows 原生 Media Foundation (`IMFMediaEngine`) + 共享 `ID3D11Device` / DXGI SwapChain 直接硬解呈递（0 额外进程、0 外部体积），遇缺少系统解码器的编码自动回退 WebView2，全部 MP4 停止后延迟回收 D3D11 设备。
-  - **WebView2 共享环境 + PKG 按需流式读取**：多屏与切换共享单一精简 `CoreWebView2Environment`（共用 Browser / GPU / Network 进程），启用 `MemoryUsageTargetLevel.Low`、`IsMuted = true` 与遮挡后延迟 `TrySuspendAsync()`；PKG 通过 `PkgArchive` 头部索引按需流式读取（通过 `pkg.awall.local` 路由）并关闭整包 `SharedBuffer` / `sceneCache` 常驻，后处理档位由 `settings.ini` 的 `pkgQuality`（`high` 默认 / `medium` / `low` / `off`，对应 WebWallGL `postProcessing` 的 1.0 / 0.7 / 0.4 倍分辨率或关闭）决定，随 `load` / `swap` 消息传给场景页；2560×1600 下 6 个最大 PKG 平均私有内存 high 约 947MB、medium 约 713MB。
+  - **WebView2 共享环境 + PKG 按需流式读取**：多屏与切换共享单一精简 `CoreWebView2Environment`（共用 Browser / GPU / Network 进程）。环境按槽位独立计引用（`ScenePlayer.EnvSlot`）：在已有 WebView 存活的环境里新建控制器会间歇性返回 `0x8007139F`（ERROR_INVALID_STATE，根因未明），此时作废该环境，在另一个 `WebView2\shared-N` 目录新建环境重试一次；作废的环境在最后一个播放器释放后回收。共享环境启用 `MemoryUsageTargetLevel.Low`、`IsMuted = true` 与遮挡后延迟 `TrySuspendAsync()`；PKG 通过 `PkgArchive` 头部索引按需流式读取（通过 `pkg.awall.local` 路由）并关闭整包 `SharedBuffer` / `sceneCache` 常驻，后处理档位由 `settings.ini` 的 `pkgQuality`（`high` 默认 / `medium` / `low` / `off`，对应 WebWallGL `postProcessing` 的 1.0 / 0.7 / 0.4 倍分辨率或关闭）决定，随 `load` / `swap` 消息传给场景页；2560×1600 下 6 个最大 PKG 平均私有内存 high 约 947MB、medium 约 713MB。
 
 ## 2. 桌面锁屏遮罩（`Features/Wallpaper/IdleOverlay.cs`）
 
