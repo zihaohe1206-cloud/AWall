@@ -128,6 +128,8 @@ public sealed class ScenePlayer : IDisposable {
 
  // ---- MP4 backend selection: "builtin" (native MF + WebView2 fallback), "webview2", or "mpv"
  public static string VideoBackend="builtin";
+ // ---- PKG post-processing quality sent to the scene page: "high" (default, full resolution), "medium" (0.7x), "low" (0.4x), "off"
+ public static string PkgQuality="high";
  public static string MpvPath {get {return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mpv","mpv.exe");}}
  public static bool MpvAvailable {get {return File.Exists(MpvPath);}}
  public readonly bool UsesMpv;
@@ -375,7 +377,8 @@ public sealed class ScenePlayer : IDisposable {
     project=IsPkg?ProjectName(item.File):null,
     streamPkg=streamPkg,
     pkgId=pkgId,
-    fonts=fonts
+    fonts=fonts,
+    quality=PkgQuality
    }));
   }catch(Exception ex){Write("LOAD "+ex.Message);}
  }
@@ -421,7 +424,7 @@ public sealed class ScenePlayer : IDisposable {
    }
    core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new{
     type="swap",id=id,pkg=pkg?Path.GetFileName(next.File):null,project=pkg?ProjectName(next.File):null,
-    streamPkg=streamPkg,pkgId=id,fonts=fonts,mediaBase="https://"+host
+    streamPkg=streamPkg,pkgId=id,fonts=fonts,mediaBase="https://"+host,quality=PkgQuality
    }));
   }catch(Exception ex){EndSwap(tcs,false,ex.Message);return false;}
   if(await Task.WhenAny(tcs.Task,Task.Delay(60000))!=tcs.Task)EndSwap(tcs,false,"同页切换超时");

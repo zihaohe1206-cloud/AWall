@@ -36,6 +36,13 @@ public partial class MainWindow {
   commands.Register("library.scan","library.scan","重新扫描素材库",delegate(CommandArgs a){Scan();return CommandResult.Success("已扫描 "+items.Count+" 个素材。");});
   commands.Register("library.list","library.list","列出素材库",delegate(CommandArgs a){return CommandResult.Success(items.Count+" 个素材",items.Select(x=>new Dictionary<string,object>{{"title",x.Title},{"type",x.Type},{"file",x.File}}).ToList());});
   commands.Register("rotation.set","rotation.set [on=on|off] [minutes=5|15|30|60|180] [order=sequential|random]","设置轮播",CmdRotation);
+  commands.Register("pkg.quality","pkg.quality [level=high|medium|low|off]","查看或设置 PKG 场景画质（后处理分辨率：原画质 / 均衡 / 省电 / 关闭特效）",delegate(CommandArgs a){
+   string level=a.Get("level");
+   if(String.IsNullOrEmpty(level))return CommandResult.Success("PKG 画质："+PkgQualityLabel(ScenePlayer.PkgQuality)+"（"+ScenePlayer.PkgQuality+"）",new Dictionary<string,object>{{"level",ScenePlayer.PkgQuality}});
+   level=level.ToLowerInvariant();
+   if(!PkgQualityLevels.Contains(level))return CommandResult.Fail("level 应为 high、medium、low 或 off。");
+   return CommandResult.Success(SetPkgQuality(level),new Dictionary<string,object>{{"level",level}});
+  });
   commands.Register("autostart.set","autostart.set on=on|off","开机自动启动",CmdAutostart);
   commands.Register("overlay.status","overlay.status","查看桌面锁屏遮罩的开关、闲置时间和当前状态",delegate(CommandArgs a){
    return CommandResult.Success("桌面锁屏遮罩："+(overlay.Enabled?"开":"关")+"，闲置 "+IdleOverlay.Label(overlay.Minutes)+(overlay.Active?"（正在显示）":""),

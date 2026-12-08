@@ -35,11 +35,11 @@ public partial class MainWindow : Window {
  // Target of "设为动态桌面": null = every display, otherwise a Screen.DeviceName.
  string applyTarget; WrapPanel targetPanel; TextBlock applyLabel;
  CheckBox autostartSwitch=new CheckBox(){Content="开机自动启动"},rotationSwitch=new CheckBox(){Content="轮播"},overlaySwitch=new CheckBox(){Content="桌面锁屏遮罩"};
- Button rotationItemButton,rotationIntervalButton,rotationOrderButton,videoBackendButton,overlayMinutesButton; TextBlock settingsHint; Forms.ToolStripMenuItem trayNext;
+ Button rotationItemButton,rotationIntervalButton,rotationOrderButton,videoBackendButton,pkgQualityButton,overlayMinutesButton; TextBlock settingsHint; Forms.ToolStripMenuItem trayNext;
  IdleOverlay overlay;
  bool started,autostartLaunch;
  public MainWindow(bool test,bool autostart=false) {
-  testMode=test; autostartLaunch=autostart&&!test; Directory.CreateDirectory(data); HookWallpaper(); overlay=new IdleOverlay(wallpaper); overlay.TestMode=test; overlay.LoadSettings(); overlay.Status+=SetStatus; overlay.Changed+=UpdateSettingsUi; RegisterCommands(); LoadLibraryRoot(); wallpaper.LibraryRoot=root; LoadVideoBackend(); wallpaper.LoadSettings(); Title="AWall · 轻量动态壁纸"; Width=1080; Height=760; MinWidth=880; MinHeight=640; WindowStartupLocation=WindowStartupLocation.CenterScreen;
+  testMode=test; autostartLaunch=autostart&&!test; Directory.CreateDirectory(data); HookWallpaper(); overlay=new IdleOverlay(wallpaper); overlay.TestMode=test; overlay.LoadSettings(); overlay.Status+=SetStatus; overlay.Changed+=UpdateSettingsUi; RegisterCommands(); LoadLibraryRoot(); wallpaper.LibraryRoot=root; LoadVideoBackend(); LoadPkgQuality(); wallpaper.LoadSettings(); Title="AWall · 轻量动态壁纸"; Width=1080; Height=760; MinWidth=880; MinHeight=640; WindowStartupLocation=WindowStartupLocation.CenterScreen;
   string themeError;var styles=Theme.Load(out themeError);themeMode=LoadThemeMode();darkNow=ResolveDark();
   var resources=new ResourceDictionary();resources.MergedDictionaries.Add(Theme.Palette(darkNow));resources.MergedDictionaries.Add(styles);Resources=resources;
   SetResourceReference(BackgroundProperty,"Bg"); SetResourceReference(ForegroundProperty,"Text"); FontFamily=new FontFamily("Microsoft YaHei UI, Segoe UI"); FontSize=13; UseLayoutRounding=true; SnapsToDevicePixels=true;
@@ -106,7 +106,7 @@ public partial class MainWindow : Window {
   rotationSwitch.IsChecked=wallpaper.RotationOn; rotationSwitch.Click+=delegate{wallpaper.SetRotation(rotationSwitch.IsChecked==true);};
   overlaySwitch.IsChecked=overlay.Enabled; overlaySwitch.Click+=delegate{overlay.SetEnabled(overlaySwitch.IsChecked==true);};
   var options=new WrapPanel(); settings.Children.Add(options);
-  rotationIntervalButton=SmallButton(options,"\uE916",wallpaper.CycleRotationInterval); rotationOrderButton=SmallButton(options,"\uE8B1",wallpaper.ToggleRotationOrder); videoBackendButton=SmallButton(options,"\uE714",CycleVideoBackend);
+  rotationIntervalButton=SmallButton(options,"\uE916",wallpaper.CycleRotationInterval); rotationOrderButton=SmallButton(options,"\uE8B1",wallpaper.ToggleRotationOrder); videoBackendButton=SmallButton(options,"\uE714",CycleVideoBackend); pkgQualityButton=SmallButton(options,"\uE790",CyclePkgQuality);
   overlayMinutesButton=SmallButton(options,"\uE72E",overlay.CycleMinutes);
   settingsHint=Fg(new TextBlock(){TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,2,0,0)},"Faint"); settings.Children.Add(settingsHint);
   BuildTargets(); UpdateSettingsUi();

@@ -47,16 +47,18 @@ function buildSource(data){
  return source;
 }
 
-const mountOptions=(source,onDiagnostic,onError)=>({
+// PKG post-processing quality from settings (pkgQuality): high = full resolution, medium 0.7x, low 0.4x, off.
+const qualityLevels=['off','low','medium','high'];
+const mountOptions=(source,quality,onDiagnostic,onError)=>({
  source,fit:'cover',fps:30,volume:0,renderDpr:1,scripts:true,audio:null,media:null,
- quality:{postProcessing:'medium'},
+ quality:{postProcessing:qualityLevels.includes(quality)?quality:'high'},
  mountTimeoutMs:45000,onDiagnostic,onError
 });
 
 async function load(data){
  try {
   container=document.querySelector('#stage');
-  scene=await WebWallGL.mount(container,mountOptions(buildSource(data),
+  scene=await WebWallGL.mount(container,mountOptions(buildSource(data),data.quality,
    (message,level)=>send('diagnostic',{message,level}),
    error=>{dead=true;document.querySelector('#error').textContent='场景渲染失败：'+error.message;send('error',String(error.stack||error));}));
   if(dead)return;
@@ -74,7 +76,7 @@ async function swap(data){
  const state={abort:message=>{ if(failed)return; failed=true; if(swapping===state) swapping=null; try{next&&next.destroy({releasePkgCache:true});}catch{} layer.remove(); send('swap-error',{id,message:String(message)}); }};
  swapping=state;
  try {
-  next=await WebWallGL.mount(layer,mountOptions(buildSource(data),
+  next=await WebWallGL.mount(layer,mountOptions(buildSource(data),data.quality,
    (message,level)=>send('diagnostic',live?{message,level}:{message,level,swap:true}),
    error=>{ if(!live){ state.abort(error.message); return; } dead=true;document.querySelector('#error').textContent='场景渲染失败：'+error.message;send('error',String(error.stack||error)); }));
   if(failed){ try{next.destroy({releasePkgCache:true});}catch{} return; }

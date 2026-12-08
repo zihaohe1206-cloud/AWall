@@ -57,6 +57,7 @@ public partial class WallpaperService {
  public bool Active {get {return Current!=null||players.Count>0||previousPlayers.Count>0||statics.Count>0||transitioning||swapping;}}
  public bool HasPlayers {get {return players.Count>0;}}
  public bool HasVideo {get {return players.Any(p=>p.Item!=null&&p.Item.Type=="video");}}
+ public bool HasScene {get {return players.Any(p=>p.Item!=null&&p.Item.Type=="scene");}}
  public bool PauseWhenCovered {get {return pauseWhenCovered;}}
  public bool OverlayActive {get {return overlayActive;}}
  public void SetOverlayActive(bool value){if(overlayActive==value)return;overlayActive=value;Tick();}

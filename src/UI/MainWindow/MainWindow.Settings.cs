@@ -39,6 +39,25 @@ public partial class MainWindow {
   else SetStatus("MP4 播放器已切换为 "+label+"，下次播放 MP4 时生效。");
  }
  async void ReloadVideos(){try{await wallpaper.ReloadAsync();}catch(Exception e){SetStatus(e.Message);}}
+ // ---- PKG quality (settings.ini pkgQuality=high|medium|low|off; WebWallGL post-processing resolution)
+ static readonly string[] PkgQualityLevels={"high","medium","low","off"};
+ static string PkgQualityLabel(string level){return level=="medium"?"均衡":level=="low"?"省电":level=="off"?"关闭特效":"原画质";}
+ void LoadPkgQuality(){
+  string value=LoadSetting("pkgQuality");
+  ScenePlayer.PkgQuality=PkgQualityLevels.Contains(value)?value:"high";
+ }
+ void CyclePkgQuality(){
+  int i=Array.IndexOf(PkgQualityLevels,ScenePlayer.PkgQuality);
+  SetPkgQuality(PkgQualityLevels[(i+1)%PkgQualityLevels.Length]);
+ }
+ // Saves the level and reloads PKG wallpapers that are showing now. Returns the status message.
+ string SetPkgQuality(string level){
+  ScenePlayer.PkgQuality=level;SaveSetting("pkgQuality",level);UpdateSettingsUi();
+  string message;
+  if(!wallpaper.Loading&&wallpaper.HasScene){message="PKG 画质：正在用“"+PkgQualityLabel(level)+"”重新加载…";ReloadVideos();}
+  else message="PKG 画质已切换为“"+PkgQualityLabel(level)+"”，下次播放 PKG 时生效。";
+  SetStatus(message);return message;
+ }
  void UpdateSettingsUi(){
   bool rotationOn=wallpaper.RotationOn;int listCount=wallpaper.RotationListCount;
   bool overlayOn=overlay!=null&&overlay.Enabled;
@@ -46,6 +65,8 @@ public partial class MainWindow {
   SetButtonText(rotationIntervalButton,"每 "+WallpaperService.RotationLabel(wallpaper.RotationMinutes)+"换一张");
   SetButtonText(rotationOrderButton,wallpaper.RotationRandom?"随机顺序":"按顺序");
   SetButtonText(videoBackendButton,"MP4："+(ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用原生）"):ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解"));
+  SetButtonText(pkgQualityButton,"PKG 画质："+PkgQualityLabel(ScenePlayer.PkgQuality));
+  if(pkgQualityButton!=null)pkgQualityButton.ToolTip="Wallpaper Engine 场景（PKG）的辉光等后处理特效分辨率：原画质 1.0 倍、均衡 0.7 倍、省电 0.4 倍，或关闭特效。档位越低越省内存和显存，特效越模糊。";
   if(overlay!=null)SetButtonText(overlayMinutesButton,"闲置 "+IdleOverlay.Label(overlay.Minutes)+"后遮罩");
   if(rotationIntervalButton!=null)rotationIntervalButton.IsEnabled=rotationOn;
   if(rotationOrderButton!=null)rotationOrderButton.IsEnabled=rotationOn;
