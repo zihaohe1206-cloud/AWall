@@ -12,26 +12,41 @@
   var nativeCaf = window.cancelAnimationFrame.bind(window);
   var post = function (type, value) { try { window.chrome.webview.postMessage({ type: type, value: value }); } catch (e) {} };
 
-  var queue = [], nextId = 1, pending = 0, last = 0, paused = false;
+  var queue = [], nextId = 1, pending = 0, sleepTimer = 0, last = 0, paused = false;
   var pausedAt = 0, pausedTotal = 0, frames = 0, fpsStart = 0, fps = 0;
+  function scheduleNext() {
+    if (paused || pending || sleepTimer || !queue.length) return;
+    if (last) {
+      var remaining = interval - (performance.now() - last) - 4;
+      if (remaining > 6) {
+        // Sleep past intermediate VSyncs on 60/144/240Hz displays to cut JS wakeups.
+        sleepTimer = setTimeout(function () {
+          sleepTimer = 0;
+          if (!paused && queue.length && !pending) pending = nativeRaf(pump);
+        }, Math.floor(remaining));
+        return;
+      }
+    }
+    pending = nativeRaf(pump);
+  }
   function pump(t) {
     pending = 0;
     if (paused) return;
-    if (last && t - last < interval - 1) { pending = nativeRaf(pump); return; }
+    if (last && t - last < interval - 2) { scheduleNext(); return; }
     last = t; frames++;
     if (!fpsStart) fpsStart = t;
     else if (t - fpsStart >= 1000) { fps = Math.round(frames * 10000 / (t - fpsStart)) / 10; frames = 0; fpsStart = t; }
     var run = queue; queue = [];
-    var stamp = t - pausedTotal; // time spent paused is hidden from page animations
+    var stamp = t - pausedTotal;
     for (var i = 0; i < run.length; i++) {
       if (!run[i].cb) continue;
       try { run[i].cb(stamp); } catch (e) { report(e && e.message ? e.message : String(e)); }
     }
-    if (queue.length && !pending) pending = nativeRaf(pump);
+    if (queue.length) scheduleNext();
   }
   window.requestAnimationFrame = function (cb) {
     var id = nextId++; queue.push({ id: id, cb: cb });
-    if (!pending && !paused) pending = nativeRaf(pump);
+    scheduleNext();
     return id;
   };
   window.cancelAnimationFrame = function (id) {
@@ -48,8 +63,6 @@
   window.addEventListener('error', function (e) { report(e.message || (e.target && e.target.src ? '资源加载失败 ' + e.target.src : '')); }, true);
   window.addEventListener('unhandledrejection', function (e) { report(e.reason && e.reason.message ? e.reason.message : String(e.reason)); });
 
-  // Parameters: host-injected values (defaults + saved), then any live changes made
-  // before a reload of this same page (kept in sessionStorage, which dies with the player).
   var PROPS_KEY = 'awall.properties';
   var props = {};
   try { Object.assign(props, window.__awallProps || {}); } catch (e) {}
@@ -63,12 +76,12 @@
     on: function () {}
   };
 
-  // Track whether the page listens for live parameter changes; if not, reload it.
-  var propertyListeners = 0;
-  var nativeAdd = window.addEventListener;
-  window.addEventListener = function (type) {
-    if (type === 'awall:property') propertyListeners++;
-    return nativeAdd.apply(this, arguments);
+  var propertyListeners = 0, mouseListeners = 0;
+  var etAdd = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type) {
+    if (this === window && type === 'awall:property') propertyListeners++;
+    else if (type === 'mousemove' || type === 'pointermove' || type === 'awall:pointer') mouseListeners++;
+    return etAdd.apply(this, arguments);
   };
   function emit(name, detail) {
     try { window.dispatchEvent(new CustomEvent('awall:' + name, { detail: detail })); } catch (e) {}
@@ -82,6 +95,7 @@
     if (value) {
       pausedAt = performance.now();
       if (pending) { nativeCaf(pending); pending = 0; }
+      if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = 0; }
       try { heldAnimations = document.getAnimations().filter(function (a) { return a.playState === 'running'; }); } catch (e) { heldAnimations = []; }
       heldAnimations.forEach(function (a) { try { a.pause(); } catch (e) {} });
       heldMedia = [].filter.call(document.querySelectorAll('video,audio'), function (m) { return !m.paused; });
@@ -93,24 +107,29 @@
       heldAnimations.forEach(function (a) { try { a.play(); } catch (e) {} });
       heldMedia.forEach(function (m) { try { var p = m.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} });
       heldAnimations = []; heldMedia = [];
-      if (queue.length && !pending) pending = nativeRaf(pump);
+      scheduleNext();
       if (typeof api.onResume === 'function') try { api.onResume(); } catch (e) { report(e.message); }
       emit('resume');
     }
   };
 
-  // u, v: cursor position on this monitor, 0..1. Delivered both through the
-  // awall API and as synthetic mouse/pointer moves for ordinary pages.
   window.awallPointer = function (u, v) {
     api.pointer.x = u; api.pointer.y = v;
-    var x = u * window.innerWidth, y = v * window.innerHeight;
     if (typeof api.onPointer === 'function') try { api.onPointer(u, v); } catch (e) { report(e.message); }
+    if (!mouseListeners && !window.onmousemove && !window.onpointermove && !document.onmousemove && !document.onpointermove) return;
     emit('pointer', { x: u, y: v });
+    var x = u * window.innerWidth, y = v * window.innerHeight;
     var target = document.elementFromPoint(x, y) || document.documentElement || document;
     var init = { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y, view: window };
     try { target.dispatchEvent(new PointerEvent('pointermove', Object.assign({ pointerType: 'mouse', isPrimary: true }, init))); } catch (e) {}
     try { target.dispatchEvent(new MouseEvent('mousemove', init)); } catch (e) {}
   };
+
+  try {
+    window.chrome.webview.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'pointer') window.awallPointer(e.data.u, e.data.v);
+    });
+  } catch (e) {}
 
   window.awallProperties = function (changes) {
     if (!changes) return;
@@ -132,14 +151,12 @@
 
   try { Object.defineProperty(window, 'awall', { value: api, writable: false, configurable: false }); } catch (e) { window.awall = api; }
 
-  // Wallpapers never scroll or show scrollbars.
   document.addEventListener('DOMContentLoaded', function () {
     var style = document.createElement('style');
     style.textContent = 'html,body{overflow:hidden!important}::-webkit-scrollbar{display:none}';
     (document.head || document.documentElement).appendChild(style);
   });
 
-  // First frame: after load, wait for two real paints so the page has drawn.
   window.addEventListener('load', function () {
     nativeRaf(function () { nativeRaf(function () {
       post('ready', { type: 'web', width: window.innerWidth, height: window.innerHeight, title: document.title || '' });

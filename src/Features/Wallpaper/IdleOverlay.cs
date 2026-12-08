@@ -1,22 +1,19 @@
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace AWall {
 // Full-screen dynamic wallpaper overlay shown after the PC has been idle for a configured duration.
-// Controlled by a switch (off by default) and an idle-timeout selector; any key press, click or
-// deliberate mouse movement dismisses it immediately and restores the normal desktop / windows.
+// Uses pure-Win32 native windows (zero WPF 4K Window overhead) and shares the slim D3D11 / WebView2
+// engines with WallpaperService, preventing double browser process trees and memory spikes.
 public sealed class IdleOverlay : IDisposable {
  public static readonly int[] Choices={1,3,5,10,15,30};
  public static string Label(int minutes){return minutes+" 分钟";}
@@ -25,7 +22,7 @@ public sealed class IdleOverlay : IDisposable {
  readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
  readonly DispatcherTimer idleTimer=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(1)};
  readonly DispatcherTimer inputTimer=new DispatcherTimer(){Interval=TimeSpan.FromMilliseconds(80)};
- readonly DispatcherTimer stageTimer=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(10)};
+ readonly DispatcherTimer stageTimer=new DispatcherTimer(){Interval=TimeSpan.FromSeconds(20)};
  readonly List<OverlayWindow> windows=new List<OverlayWindow>();
 
  readonly uint[] gamepadPackets=new uint[4];
@@ -78,7 +75,7 @@ public sealed class IdleOverlay : IDisposable {
   if(enabled==on){SyncTimer();Notify();return;}
   enabled=on;
   SaveSetting("idleOverlay",on?"on":"off");
-  if(!on&& (visible||staging))Dismiss(false);
+  if(!on&&(visible||staging))Dismiss(false);
   hasDismissedTick=false;
   SyncTimer();
   Say(on?"已开启桌面锁屏遮罩：闲置 "+Label(minutes)+"后自动盖住屏幕，动鼠标或按键退出。":"已关闭桌面锁屏遮罩。");
@@ -121,9 +118,14 @@ public sealed class IdleOverlay : IDisposable {
   return Native.GetLastInputInfo(ref info)?info.Time:unchecked((uint)Environment.TickCount);
  }
 
+ // Guards against both 49.7-day uint32 wraparound and slight clock skew where GetLastInputInfo
+ // reports a timestamp a few milliseconds ahead of Environment.TickCount (which would otherwise
+ // underflow to ~49 days and falsely trigger the overlay right after user input).
  public static int IdleSeconds(){
   uint tick=LastInputTick();
-  uint elapsed=unchecked((uint)Environment.TickCount-tick);
+  uint now=unchecked((uint)Environment.TickCount);
+  uint elapsed=unchecked(now-tick);
+  if(elapsed>0x80000000u)return 0;
   return (int)(elapsed/1000u);
  }
 
@@ -154,10 +156,10 @@ public sealed class IdleOverlay : IDisposable {
   int gamepadIdle=lastGamepadActivityUtc==DateTime.MinValue?int.MaxValue:(int)(DateTime.UtcNow-lastGamepadActivityUtc).TotalSeconds;
   int idle=Math.Min(inputIdle,gamepadIdle);
   int remaining=threshold-idle;
-  // While user is active, sleep up to 15s between checks and skip heavier probes completely.
-  if(remaining>15){SetNextIdleCheck(remaining);return;}
+  // Establish gamepad packet baselines once within 30s of threshold so discrete presses are never missed.
+  if(remaining>30){SetNextIdleCheck(remaining-25);return;}
   if(PollGamepadActive()){SetNextIdleCheck(15);return;}
-  if(remaining>0){SetNextIdleCheck(remaining);return;}
+  if(remaining>0){SetNextIdleCheck(Math.Min(5,remaining));return;}
   // Idle threshold reached: avoid interrupting video playback, games, or fullscreen apps.
   if(wallpaper.Layout.Count==0||wallpaper.Loading||wallpaper.Paused){SetNextIdleCheck(5);return;}
   if(Native.FullScreenAppRunning||Native.ForegroundCoversAnyScreen()||Native.DisplayRequired){SetNextIdleCheck(3);return;}
@@ -230,7 +232,6 @@ public sealed class IdleOverlay : IDisposable {
    return;
   }
   if(windows.Count==0||!windows.All(w=>w.Ready))return;
-  // Idle-triggered overlay: if the user returned while staging, abort silently.
   if(!manualTrigger&&LastInputTick()!=triggerInputTick){
    Dismiss(false);
    return;
@@ -266,12 +267,10 @@ public sealed class IdleOverlay : IDisposable {
   if(nowTick==baselineInputTick)return;
   var nowCursor=Forms.Cursor.Position;
   int dx=Math.Abs(nowCursor.X-baselineCursor.X),dy=Math.Abs(nowCursor.Y-baselineCursor.Y);
-  // Deliberate mouse move (>= 8 px) OR any non-move input (key press, mouse click, scroll wheel).
   if(dx>=8||dy>=8||nowCursor==lastSeenCursor){
    Dismiss(false);
    return;
   }
-  // Ignore tiny 1-7 px optical mouse sensor jitter.
   baselineInputTick=nowTick;
   lastSeenCursor=nowCursor;
  }
@@ -287,7 +286,10 @@ public sealed class IdleOverlay : IDisposable {
   inputTimer.Stop();
   wallpaper.SetOverlayActive(false);
   CloseWindows();
-  if(wasActive)Notify();
+  if(wasActive){
+   Notify();
+   Native.TrimMemory(false);
+  }
  }
 
  void CloseWindows(){
@@ -298,15 +300,16 @@ public sealed class IdleOverlay : IDisposable {
 
  void OnSessionSwitch(object s,SessionSwitchEventArgs e){
   dispatcher.BeginInvoke(new Action(delegate{
-   if(e.Reason==SessionSwitchReason.SessionLock){locked=true;if(visible||staging)Dismiss(false);}
-   else if(e.Reason==SessionSwitchReason.SessionUnlock){locked=false;hasDismissedTick=false;}
+   if(e.Reason==SessionSwitchReason.SessionLock||e.Reason==SessionSwitchReason.ConsoleDisconnect||e.Reason==SessionSwitchReason.RemoteDisconnect){
+    locked=true;if(visible||staging)Dismiss(false);
+   }else if(e.Reason==SessionSwitchReason.SessionUnlock||e.Reason==SessionSwitchReason.ConsoleConnect||e.Reason==SessionSwitchReason.RemoteConnect){
+    locked=false;hasDismissedTick=false;
+   }
   }));
  }
 
  void OnDisplayChanged(object s,EventArgs e){
-  dispatcher.BeginInvoke(new Action(delegate{
-   if(visible||staging)Dismiss(false);
-  }));
+  dispatcher.BeginInvoke(new Action(delegate{if(visible||staging)Dismiss(false);}));
  }
 
  void OnWallpaperChanged(){
@@ -323,12 +326,49 @@ public sealed class IdleOverlay : IDisposable {
   Dismiss(false);
  }
 
- // One full-screen topmost overlay window per display.
- sealed class OverlayWindow : Window {
+ // Pure-Win32 full-screen topmost overlay window per display (GDI for static images,
+ // NativeHostWindow + shared ScenePlayer for dynamic wallpapers).
+ sealed class OverlayWindow : IDisposable {
   static readonly IntPtr TopmostAfter=new IntPtr(-1);
+  const int WM_PAINT=0x000F, WM_ERASEBKGND=0x0014, WM_SETCURSOR=0x0020;
+  const int WM_KEYDOWN=0x0100, WM_SYSKEYDOWN=0x0104, WM_LBUTTONDOWN=0x0201, WM_RBUTTONDOWN=0x0204, WM_MBUTTONDOWN=0x0207, WM_MOUSEWHEEL=0x020A;
+  const int WS_POPUP=unchecked((int)0x80000000);
+  const int WS_EX_NOACTIVATE=0x08000000, WS_EX_TOOLWINDOW=0x00000080;
+  const uint SRCCOPY=0x00CC0020;
+
+  [StructLayout(LayoutKind.Sequential)] struct PAINTSTRUCT {
+   public IntPtr hdc; public bool fErase; public Native.Rect rcPaint; public bool fRestore,fIncUpdate;
+   [MarshalAs(UnmanagedType.ByValArray,SizeConst=32)] public byte[] rgbReserved;
+  }
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd,int cmdShow);
+  [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hwnd,out PAINTSTRUCT lpPaint);
+  [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd,ref PAINTSTRUCT lpPaint);
+  [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr hWnd,IntPtr lpRect,bool bErase);
+  [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr hCursor);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr hdc,IntPtr hgdiobj);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr hObject);
+  [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr hdcDest,int xDest,int yDest,int wDest,int hDest,IntPtr hdcSrc,int xSrc,int ySrc,uint rop);
+
+  sealed class StaticNative : Forms.NativeWindow {
+   readonly OverlayWindow owner;
+   public StaticNative(OverlayWindow owner){this.owner=owner;}
+   protected override void WndProc(ref Forms.Message m){
+    if(m.Msg==WM_ERASEBKGND){m.Result=new IntPtr(1);return;}
+    if(m.Msg==WM_PAINT){owner.PaintStatic(m.HWnd);return;}
+    if(m.Msg==WM_SETCURSOR&&owner.presented){SetCursor(IntPtr.Zero);m.Result=new IntPtr(1);return;}
+    if(owner.presented&&(m.Msg==WM_KEYDOWN||m.Msg==WM_SYSKEYDOWN||m.Msg==WM_LBUTTONDOWN||m.Msg==WM_RBUTTONDOWN||m.Msg==WM_MBUTTONDOWN||m.Msg==WM_MOUSEWHEEL)){owner.RaiseActivity();}
+    base.WndProc(ref m);
+   }
+  }
+
+  readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
   readonly Forms.Screen monitor;
+  readonly NativeHostWindow dynamicHost;
+  readonly StaticNative staticHost;
   readonly ScenePlayer scene;
-  IntPtr handle;
+  IntPtr hBitmap;
   bool presented,closed,ready,failed;
   string lastError="";
 
@@ -340,86 +380,100 @@ public sealed class IdleOverlay : IDisposable {
 
   public OverlayWindow(Forms.Screen screen,Item item,string staticImage){
    monitor=screen;
-   WindowStyle=WindowStyle.None;
-   ResizeMode=ResizeMode.NoResize;
-   ShowInTaskbar=false;
-   ShowActivated=false;
-   Topmost=false;
-   Background=Brushes.Black;
-   Cursor=Cursors.None;
-   Width=screen.Bounds.Width;
-   Height=screen.Bounds.Height;
-   Left=-32000;Top=-32000;
-   WindowStartupLocation=WindowStartupLocation.Manual;
+   var b=screen.Bounds;
+   int w=Math.Max(1,b.Width),h=Math.Max(1,b.Height);
 
    if(!String.IsNullOrEmpty(staticImage)){
-    var bmp=new BitmapImage();
-    bmp.BeginInit();
-    bmp.CacheOption=BitmapCacheOption.OnLoad;
-    bmp.UriSource=new Uri(Path.GetFullPath(staticImage));
-    bmp.EndInit();
-    bmp.Freeze();
-    Content=new Image(){Source=bmp,Stretch=Stretch.UniformToFill};
+    hBitmap=LoadCoverHBitmap(staticImage,w,h);
+    staticHost=new StaticNative(this);
+    var cp=new Forms.CreateParams(){Caption="AWallOverlay",Style=WS_POPUP,ExStyle=WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,X=-32000,Y=-32000,Width=w,Height=h};
+    staticHost.CreateHandle(cp);
     ready=true;
    }else{
+    dynamicHost=new NativeHostWindow(w,h,true,true);
+    dynamicHost.UserActivity+=RaiseActivity;
     scene=new ScenePlayer(item,screen.DeviceName);
-    Content=scene.UsesMpv?null:scene.View;
     scene.Report+=delegate{
      if(closed)return;
      if(scene.Failed&&!failed){failed=true;lastError=scene.LastError;RaiseReady();}
      else if(scene.Ready&&!ready){ready=true;RaiseReady();}
     };
+    dynamicHost.Resized+=delegate(int nw,int nh){if(!closed)scene.Resize(nw,nh);};
    }
+  }
 
-   PreviewKeyDown+=delegate{RaiseActivity();};
-   PreviewMouseDown+=delegate{RaiseActivity();};
+  static IntPtr LoadCoverHBitmap(string path,int targetW,int targetH){
+   // Stream-read so the source image / snapshot file is never locked on disk.
+   using(var fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+   using(var src=Image.FromStream(fs,false,false))
+   using(var dst=new Bitmap(targetW,targetH,PixelFormat.Format32bppRgb)){
+    using(var g=Graphics.FromImage(dst)){
+     g.Clear(Color.Black);
+     g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+     int sw=src.Width,sh=src.Height;
+     if(sw>0&&sh>0){
+      double scale=Math.Max((double)targetW/sw,(double)targetH/sh);
+      float dw=(float)(sw*scale),dh=(float)(sh*scale);
+      g.DrawImage(src,(targetW-dw)/2f,(targetH-dh)/2f,dw,dh);
+     }
+    }
+    return dst.GetHbitmap(Color.Black);
+   }
+  }
 
-   SourceInitialized+=delegate{
-    handle=new WindowInteropHelper(this).Handle;
-    HwndSource.FromHwnd(handle).AddHook(WindowMessage);
-    // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE: keep out of Alt+Tab and avoid stealing focus while staging.
-    Native.SetLong(handle,-20,new IntPtr(Native.GetLong(handle,-20).ToInt64()|0x08000080L));
-    var b=monitor.Bounds;
-    Native.SetWindowPos(handle,IntPtr.Zero,-32000,-32000,b.Width,b.Height,0x0004|0x0010|0x0020);
-   };
-   Loaded+=async delegate{
-    if(scene==null)return;
-    try{await scene.Initialize(handle);}
-    catch(Exception e){if(!closed){failed=true;lastError=e.Message;RaiseReady();}}
-   };
-   Closed+=delegate{
-    closed=true;
-    if(scene!=null)try{scene.Dispose();}catch{}
-   };
+  void PaintStatic(IntPtr hwnd){
+   PAINTSTRUCT ps;
+   IntPtr hdc=BeginPaint(hwnd,out ps);
+   try{
+    if(hBitmap!=IntPtr.Zero){
+     IntPtr mem=CreateCompatibleDC(hdc);
+     if(mem!=IntPtr.Zero){
+      IntPtr old=SelectObject(mem,hBitmap);
+      BitBlt(hdc,0,0,monitor.Bounds.Width,monitor.Bounds.Height,mem,0,0,SRCCOPY);
+      SelectObject(mem,old);DeleteDC(mem);
+     }
+    }
+   }finally{EndPaint(hwnd,ref ps);}
+  }
+
+  IntPtr Handle {get {return dynamicHost!=null?dynamicHost.Handle:(staticHost!=null?staticHost.Handle:IntPtr.Zero);}}
+
+  public async void Show(){
+   if(closed)return;
+   if(staticHost!=null){ShowWindow(staticHost.Handle,4);return;}
+   dynamicHost.ShowOffscreen();
+   try{await scene.Initialize(dynamicHost.Handle,dynamicHost.Width,dynamicHost.Height);}
+   catch(Exception e){if(!closed){failed=true;lastError=e.Message;RaiseReady();}}
   }
 
   void RaiseReady(){
-   if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(new Action(RaiseReady));return;}
+   if(!dispatcher.CheckAccess()){dispatcher.BeginInvoke(new Action(RaiseReady));return;}
    var h=ReadyChanged;if(h!=null)h();
   }
   void RaiseActivity(){var h=UserActivity;if(h!=null)h();}
 
-  IntPtr WindowMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled){
-   if(message==0x0046&&!presented){
-    var pos=(Native.WindowPos)Marshal.PtrToStructure(lParam,typeof(Native.WindowPos));
-    pos.After=new IntPtr(1);
-    pos.Flags&=~0x0004u;
-    pos.X=-32000;pos.Y=-32000;
-    pos.Flags&=~0x0002u;
-    Marshal.StructureToPtr(pos,lParam,false);
-   }
-   return IntPtr.Zero;
-  }
-
   public void Present(){
+   IntPtr handle=Handle;
    if(closed||handle==IntPtr.Zero)return;
    presented=true;
-   // Clear WS_EX_NOACTIVATE so clicks land cleanly on the overlay, keep WS_EX_TOOLWINDOW.
+   if(dynamicHost!=null)dynamicHost.Presented=true;
    long ex=Native.GetLong(handle,-20).ToInt64();
    Native.SetLong(handle,-20,new IntPtr((ex&~0x08000000L)|0x00000080L));
-   Topmost=true;
    var b=monitor.Bounds;
    Native.SetWindowPos(handle,TopmostAfter,b.Left,b.Top,b.Width,b.Height,0x0020|0x0040);
+   if(staticHost!=null)InvalidateRect(handle,IntPtr.Zero,false);
+  }
+
+  public void Close(){Dispose();}
+
+  public void Dispose(){
+   if(closed)return;
+   closed=true;
+   ReadyChanged=null;UserActivity=null;
+   if(scene!=null)try{scene.Dispose();}catch{}
+   if(dynamicHost!=null)try{dynamicHost.Dispose();}catch{}
+   if(staticHost!=null)try{staticHost.DestroyHandle();}catch{}
+   if(hBitmap!=IntPtr.Zero){try{DeleteObject(hBitmap);}catch{}hBitmap=IntPtr.Zero;}
   }
  }
 }

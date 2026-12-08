@@ -118,7 +118,7 @@ public static class PerfProbe {
   var summary=new Dictionary<string,object>();var byType=new Dictionary<string,object>();
   var lines=new StringBuilder();
   lines.AppendLine("AWall 性能自检  "+DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-  lines.AppendLine("MP4 播放器："+(backend=="mpv"?"mpv":"内置（WebView2）")+"    显示器："+screens+" 块");
+  lines.AppendLine("MP4 播放器："+(backend=="mpv"?"mpv":backend=="webview2"?"WebView2":"原生硬件解码（Media Foundation）")+"    显示器："+screens+" 块");
   lines.AppendLine("程序体积："+Show(Num(footprint,"totalMB")," MB")+"（其中 mpv "+Show(Num(footprint,"mpvMB")," MB")+"；不含 Windows 自带的 WebView2 运行时）");
   lines.AppendLine("空闲（未播放壁纸）：内存 "+Show(Num(idle,"privateMB")," MB")+"，CPU "+Show(Num(idle,"cpuPercent"),"%"));
   foreach(var group in perItem.GroupBy(x=>x.Key)){

@@ -35,10 +35,25 @@ public static class LibraryScanner {
  public static string CopyImageIntoLibrary(string root,string file){return CopyInto(Path.Combine(root,"image"),file,Path.GetExtension(file).ToLowerInvariant());}
  static string CopyInto(string dir,string file,string ext){
   Directory.CreateDirectory(dir);dir=Path.GetFullPath(dir);
-  if(String.Equals(Path.GetFullPath(Path.GetDirectoryName(file)),dir,StringComparison.OrdinalIgnoreCase))return Path.GetFullPath(file);
+  string fileDir=Path.GetDirectoryName(Path.GetFullPath(file))??"";
+  if(String.Equals(fileDir,dir,StringComparison.OrdinalIgnoreCase))return Path.GetFullPath(file);
   string name=Path.GetFileNameWithoutExtension(file),target=Path.Combine(dir,name+ext);
-  for(int n=2;File.Exists(target);n++){if(File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(file)))return target;target=Path.Combine(dir,name+" ("+n+")"+ext);}
+  for(int n=2;File.Exists(target);n++){if(FilesEqual(target,file))return target;target=Path.Combine(dir,name+" ("+n+")"+ext);}
   File.Copy(file,target);return target;
+ }
+ // Streamed byte comparison: avoids allocating multi-MB byte[] buffers on the LOH.
+ static bool FilesEqual(string a,string b){
+  var fa=new FileInfo(a);var fb=new FileInfo(b);
+  if(fa.Length!=fb.Length)return false;
+  var ba=new byte[65536];var bb=new byte[65536];
+  using(var sa=File.OpenRead(a))using(var sb=File.OpenRead(b)){
+   while(true){
+    int na=sa.Read(ba,0,ba.Length),nb=sb.Read(bb,0,bb.Length);
+    if(na!=nb)return false;
+    if(na==0)return true;
+    for(int i=0;i<na;i++)if(ba[i]!=bb[i])return false;
+   }
+  }
  }
 }
 }

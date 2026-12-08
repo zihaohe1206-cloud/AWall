@@ -44,7 +44,16 @@ public sealed class WebProperty {
 public static class WebProperties {
  static readonly Regex Block=new Regex("<script\\b[^>]*\\bid\\s*=\\s*[\"']awall-properties[\"'][^>]*>(.*?)</script>",RegexOptions.IgnoreCase|RegexOptions.Singleline);
  static string Folder {get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AWall","properties");}}
- static string StorePath(Item item){return Path.Combine(Folder,Path.GetFileName(item.File)+".json");}
+ static string StorePath(Item item){
+  string full=Path.GetFullPath(item.File);
+  string libPrefix=Path.Combine(AppPaths.DefaultWallpaperRoot,"html")+Path.DirectorySeparatorChar;
+  if(full.StartsWith(libPrefix,StringComparison.OrdinalIgnoreCase))return Path.Combine(Folder,Path.GetFileName(full)+".json");
+  using(var sha=System.Security.Cryptography.SHA256.Create()){
+   var hash=sha.ComputeHash(Encoding.UTF8.GetBytes(full.ToLowerInvariant()));
+   string tag=String.Concat(hash.Take(4).Select(b=>b.ToString("x2")));
+   return Path.Combine(Folder,Path.GetFileName(full)+"."+tag+".json");
+  }
+ }
 
  // Declared properties in page order; empty when the page declares none or the block is malformed.
  public static List<WebProperty> Parse(Item item,out string error){

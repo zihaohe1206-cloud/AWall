@@ -12,7 +12,7 @@ public partial class MainWindow {
  public CommandBus Commands {get {return commands;}}
  void RegisterCommands(){
   commands.Executed+=delegate(string name,CommandArgs args,CommandResult result){
-   try{File.AppendAllText(Path.Combine(data,"commands.log"),DateTime.Now.ToString("s")+" "+name+" "+String.Join(" ",args.ToDictionary().Select(x=>x.Key+"="+x.Value).ToArray())+" -> "+(result.Ok?"ok":"fail")+" "+result.Message+Environment.NewLine);}catch{}
+   AppLog.Write(Path.Combine(data,"commands.log"),DateTime.Now.ToString("s")+" "+name+" "+String.Join(" ",args.ToDictionary().Select(x=>x.Key+"="+x.Value).ToArray())+" -> "+(result.Ok?"ok":"fail")+" "+result.Message);
   };
   commands.Register("app.show","app.show","打开主窗口",delegate(CommandArgs a){ShowMain();return CommandResult.Success("已打开主窗口。");});
   commands.Register("app.exit","app.exit","退出 AWall",delegate(CommandArgs a){Dispatcher.BeginInvoke(new Action(Exit));return CommandResult.Success("正在退出。");});

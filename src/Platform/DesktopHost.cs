@@ -89,17 +89,21 @@ public static class DesktopHost {
   // wallpaper subtree below the transparent shell icons, as in Lively's rule.
   if(raised&&GetWindow(worker,2)!=IntPtr.Zero&&!SetWindowPos(worker,Bottom,0,0,0,0,NoMove|NoSize|NoActivatePosition))throw Failure("桌面 WorkerW 层级设置失败");
  }
- static void SetStyle(IntPtr hwnd,int index,long value){
-  SetLastError(0);var previous=SetLong(hwnd,index,new IntPtr(value));
+ static void SetStyleBits(IntPtr hwnd,int index,long setBits,long clearBits){
+  long current=GetLong(hwnd,index).ToInt64();
+  long desired=(current&~clearBits)|setBits;
+  if(desired==current)return;
+  SetLastError(0);var previous=SetLong(hwnd,index,new IntPtr(desired));
   if(previous==IntPtr.Zero&&Marshal.GetLastWin32Error()!=0)throw Failure("壁纸窗口样式设置失败");
-  if(GetLong(hwnd,index).ToInt64()!=value)throw new InvalidOperationException("壁纸窗口样式未生效。");
+  long actual=GetLong(hwnd,index).ToInt64();
+  if((actual&setBits)!=setBits||(actual&clearBits)!=0)throw new InvalidOperationException("壁纸窗口样式未生效。");
  }
  public static void Attach(IntPtr hwnd,Forms.Screen monitor,bool bottom){
   if(hwnd==IntPtr.Zero||!IsWindow(hwnd))throw new InvalidOperationException("壁纸窗口已销毁，无法挂载。");
   if(monitor==null)throw new ArgumentNullException("monitor");
   var parent=Parent();
-  SetStyle(hwnd,Style,(GetLong(hwnd,Style).ToInt64()&~Popup)|Child);
-  SetStyle(hwnd,ExtendedStyle,GetLong(hwnd,ExtendedStyle).ToInt64()|NoActivate|Transparent);
+  SetStyleBits(hwnd,Style,Child,Popup);
+  SetStyleBits(hwnd,ExtendedStyle,NoActivate|Transparent,0);
   if(GetParent(hwnd)!=parent){
    SetLastError(0);var previous=SetParent(hwnd,parent);
    if(previous==IntPtr.Zero&&Marshal.GetLastWin32Error()!=0)throw Failure("壁纸挂载到桌面失败");

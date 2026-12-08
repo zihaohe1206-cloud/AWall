@@ -115,7 +115,7 @@ public partial class MainWindow : Window {
   var statusIcon=Fg(new TextBlock(){Text="\uE946",FontSize=12,Margin=new Thickness(0,1,8,0),VerticalAlignment=VerticalAlignment.Center},"Faint"); statusIcon.SetResourceReference(TextBlock.FontFamilyProperty,"IconFont"); statusBar.Children.Add(statusIcon);
   Fg(status,"Muted"); status.FontSize=12; status.TextTrimming=TextTrimming.CharacterEllipsis; status.VerticalAlignment=VerticalAlignment.Center; statusBar.Children.Add(status);
   library.SelectionChanged+=delegate{ShowDetail(library.SelectedItem as Item);UpdateActionButtons();};
-  BuildTray(test); Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){if(!exiting){e.Cancel=true;Hide();}};
+  BuildTray(test); Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){if(!exiting){e.Cancel=true;HideToTray();}};
   SourceInitialized+=delegate{var handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(handle).AddHook(ShellMessage);windowHandle=handle;Theme.TitleBar(handle,darkNow);};
   // A second launch (desktop icon, Start menu) signals this event instead of showing a message box.
   if(!test&&Program.ShowSignal!=null)System.Threading.ThreadPool.RegisterWaitForSingleObject(Program.ShowSignal,delegate{Dispatcher.BeginInvoke(new Action(ShowMain));},null,-1,false);
@@ -191,7 +191,26 @@ public partial class MainWindow : Window {
  Button SmallButton(Panel p,string glyph,Action a){var b=AddButton(p,glyph," ",a,"SoftButton");b.Padding=new Thickness(10,4,12,5);b.MinHeight=30;b.FontSize=12;return b;}
  static void SetButtonText(Button b,string text){if(b==null)return;var content=b.Content as StackPanel;if(content!=null&&content.Children.Count>1)((TextBlock)content.Children[1]).Text=text;}
  static string Shorten(string text,int max){text=text??"";return text.Length>max?text.Substring(0,max-1)+"…":text;}
- void ShowMain(){if(exiting)return;if(!IsVisible)Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Activate();Topmost=true;Topmost=false;Focus();}
+ void HideToTray(){
+  Hide();
+  // Release decoded UI preview & thumbnail bitmaps while sitting in the tray.
+  previewBrush.ImageSource=null;
+  previewImage.Visibility=Visibility.Collapsed;
+  foreach(var it in items)it.ResetThumb();
+  var t=new DispatcherTimer(TimeSpan.FromMilliseconds(800),DispatcherPriority.Background,delegate(object s,EventArgs e){
+   ((DispatcherTimer)s).Stop();
+   if(!IsVisible&&!exiting)Native.TrimMemory(true);
+  },Dispatcher);
+  t.Start();
+ }
+ void ShowMain(){
+  if(exiting)return;
+  bool wasHidden=!IsVisible;
+  if(wasHidden)Show();
+  if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+  if(wasHidden){library.Items.Refresh();ShowDetail(library.SelectedItem as Item);}
+  Activate();Topmost=true;Topmost=false;Focus();
+ }
  static string WebMeta(Item item){
   var present=WebPresent.Of(item.File);
   if(WallpaperService.RouteOf(item)==PresentRoute.SnapshotToSystemWallpaper)
@@ -202,7 +221,7 @@ public partial class MainWindow : Window {
   if(item==null)return;
   detailTitle.Text=String.IsNullOrEmpty(item.Title)?"未命名素材":item.Title;detailTitle.ToolTip=item.Title;
   badge.Visibility=Visibility.Visible;badge.SetResourceReference(Border.BackgroundProperty,item.BadgeKey+"Back");badgeText.SetResourceReference(TextBlock.ForegroundProperty,item.BadgeKey+"Fore");badgeText.Text=item.Badge;
-  detailMeta.Text=item.Type=="video"?(MpvActive?"视频 · mpv 硬件解码":"视频 · 内置播放器（WebView2 硬件解码）"):item.Type=="scene"?"PKG 场景 · WebGL 兼容渲染（非官方引擎）":item.Type=="image"?"图片 · 设为 Windows 系统壁纸（AWall 不参与渲染）":WebMeta(item);
+  detailMeta.Text=item.Type=="video"?(MpvActive?"视频 · mpv 硬件解码":ScenePlayer.VideoBackend=="webview2"?"视频 · WebView2 硬件解码":"视频 · 原生 Media Foundation 硬件解码（零额外进程）"):item.Type=="scene"?"PKG 场景 · WebGL 兼容渲染（非官方引擎）":item.Type=="image"?"图片 · 设为 Windows 系统壁纸（AWall 不参与渲染）":WebMeta(item);
   detailFile.Text=Path.GetFileName(item.File??"");detailFile.ToolTip=item.File;
   propsButton.Visibility=item.Type=="web"&&WebProperties.Parse(item).Count>0?Visibility.Visible:Visibility.Collapsed;
   SetButtonText(rotationItemButton,wallpaper.InRotation(item)?"移出轮播":"加入轮播");
@@ -226,12 +245,14 @@ public partial class MainWindow : Window {
  void Bind(){library.ItemsSource=null;library.ItemsSource=items;ApplyFilter();}
  void ApplyFilter(){
   var view=CollectionViewSource.GetDefaultView(items);if(view==null)return;string q=(search.Text??"").Trim();
-  if(q.Length==0)view.Filter=null;else view.Filter=delegate(object o){var it=o as Item;return it!=null&&(it.Title??"").IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0;};
-  countText.Text=q.Length==0?items.Count+" 项":items.Count(x=>view.Filter(x))+" / "+items.Count;
+  if(q.Length==0){view.Filter=null;countText.Text=items.Count+" 项";return;}
+  int matched=0;
+  view.Filter=delegate(object o){var it=o as Item;bool ok=it!=null&&(it.Title??"").IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0;if(ok)matched++;return ok;};
+  countText.Text=matched+" / "+items.Count;
  }
  // "设为动态桌面" is disabled while the selected item is already the active
  // wallpaper (playing, paused or loading); "停止壁纸" only when nothing is active.
- bool IsActive(Item item){
+ bool IsItemActive(Item item){
   var layout=wallpaper.Layout;if(item==null||layout.Count==0)return false;
   var screens=Forms.Screen.AllScreens;
   var targets=applyTarget!=null&&screens.Any(s=>s.DeviceName==applyTarget)?new[]{applyTarget}:screens.Select(s=>s.DeviceName).ToArray();
@@ -240,7 +261,7 @@ public partial class MainWindow : Window {
  }
  void UpdateActionButtons(){
   bool active=wallpaper.Active;
-  if(applyButton!=null)applyButton.IsEnabled=library.SelectedItem is Item&&!IsActive(library.SelectedItem as Item);
+  if(applyButton!=null)applyButton.IsEnabled=library.SelectedItem is Item&&!IsItemActive(library.SelectedItem as Item);
   if(stopButton!=null)stopButton.IsEnabled=active;
   UpdateTargetButtons();
  }
@@ -255,7 +276,16 @@ public partial class MainWindow : Window {
   if(pauseGlyph!=null){pauseGlyph.Text=paused?"\uE768":"\uE769";pauseLabel.Text=paused?"继续":"暂停";}
   if(tray!=null)tray.Text=Shorten("AWall · "+text,63);
  }
- void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();System.IO.File.AppendAllText(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}
- void Exit(){exiting=true;if(overlay!=null)overlay.Dispose();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
+ void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();AppLog.Write(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s);}
+ void Exit(){
+  exiting=true;
+  if(overlay!=null)overlay.Dispose();
+  DesktopIcons.Restore();
+  wallpaper.Shutdown();
+  SystemEvents.UserPreferenceChanged-=PreferenceChanged;
+  if(tray!=null){var ico=tray.Icon;tray.Visible=false;tray.Dispose();if(ico!=null)try{ico.Dispose();}catch{}}
+  if(trayMenu!=null)try{trayMenu.Dispose();}catch{}
+  Application.Current.Shutdown();
+ }
 }
 }

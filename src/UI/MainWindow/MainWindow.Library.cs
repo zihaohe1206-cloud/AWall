@@ -20,7 +20,26 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // Library glue: import dialogs, Wallpaper Engine import, scan. File logic is in Core/Library.
 public partial class MainWindow {
- void Import(){var dialog=new Microsoft.Win32.OpenFileDialog(){Filter="壁纸文件|*.mp4;*.pkg;*.html;*.htm;*.jpg;*.jpeg;*.png;*.bmp|MP4 视频|*.mp4|PKG 场景|*.pkg|HTML 网页|*.html;*.htm|图片|*.jpg;*.jpeg;*.png;*.bmp",Multiselect=true};if(dialog.ShowDialog()==true){foreach(string picked in dialog.FileNames){string type=Item.TypeOf(picked);string file=type=="web"?LibraryScanner.CopyIntoLibrary(root,picked):type=="image"?LibraryScanner.CopyImageIntoLibrary(root,picked):picked;var item=items.FirstOrDefault(x=>String.Equals(x.File,file,StringComparison.OrdinalIgnoreCase));if(item==null){item=new Item(){Title=Path.GetFileNameWithoutExtension(file),Type=type,File=file,Preview=type=="web"?LibraryScanner.SidecarPreview(file):type=="image"?file:Path.Combine(Path.GetDirectoryName(file),"preview.jpg")};items.Add(item);}Bind();library.SelectedItem=item;}SetStatus("已导入 "+dialog.FileNames.Length+" 个文件。");}}
+ void Import(){
+  var dialog=new Microsoft.Win32.OpenFileDialog(){Filter="壁纸文件|*.mp4;*.pkg;*.html;*.htm;*.jpg;*.jpeg;*.png;*.bmp|MP4 视频|*.mp4|PKG 场景|*.pkg|HTML 网页|*.html;*.htm|图片|*.jpg;*.jpeg;*.png;*.bmp",Multiselect=true};
+  if(dialog.ShowDialog()!=true)return;
+  Item last=null;
+  foreach(string picked in dialog.FileNames){
+   string type=Item.TypeOf(picked);
+   string file=type=="web"?LibraryScanner.CopyIntoLibrary(root,picked):type=="image"?LibraryScanner.CopyImageIntoLibrary(root,picked):picked;
+   var item=items.FirstOrDefault(x=>String.Equals(x.File,file,StringComparison.OrdinalIgnoreCase));
+   if(item==null){
+    string preview=type=="image"?file:LibraryScanner.SidecarPreview(file);
+    if(String.IsNullOrEmpty(preview)){string fallback=Path.Combine(Path.GetDirectoryName(file)??"","preview.jpg");if(File.Exists(fallback))preview=fallback;}
+    item=new Item(){Title=Path.GetFileNameWithoutExtension(file),Type=type,File=file,Preview=preview};
+    items.Add(item);
+   }
+   last=item;
+  }
+  Bind();
+  if(last!=null)library.SelectedItem=last;
+  SetStatus("已导入 "+dialog.FileNames.Length+" 个文件。");
+ }
  // Import from Wallpaper Engine (UI + copy logic in WeImport.cs): locate the workshop folder (last used,
  // Steam config, common folders, then a shallow drive search), list compatible items minus duplicates,
  // confirm, then copy into wallpapers\mp4 / wallpapers\pkg.

@@ -9,8 +9,8 @@ using System.Threading;
 using System.Runtime.InteropServices;
 using System.ComponentModel;
 using Microsoft.Win32.SafeHandles;
+using System.Drawing;
 using System.Web.Script.Serialization;
-using System.Windows.Media.Imaging;
 
 namespace AWall {
 // One mpv process per display, embedded in the existing staged desktop HWND.
@@ -68,14 +68,24 @@ public sealed class MpvPlayer : IDisposable {
  volatile bool disposed;bool ready,shutdownStarted;int failureReported;bool? paused,appliedPause;bool pauseBusy;
  public Action<string> Report;
  public MpvPlayer(string file,IntPtr host){this.file=file;this.host=host;}
- static void Log(string message){try{string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AWall");Directory.CreateDirectory(folder);File.AppendAllText(Path.Combine(folder,"mpv-lifecycle.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine);}catch{}}
+ static void Log(string message){AppLog.Write(Path.Combine(AppPaths.Data,"mpv-lifecycle.log"),DateTime.Now.ToString("s")+" "+message);}
  void Fail(string message){
   if(disposed||Interlocked.Exchange(ref failureReported,1)!=0)return;
   ready=false;Log(message);BeginShutdown();
   Action notify=delegate{if(!disposed&&Report!=null)Report(message);};
   if(reportContext!=null&&SynchronizationContext.Current!=reportContext)reportContext.Post(delegate(object unused){notify();},null);else notify();
  }
- static string Quote(string value){return "\""+value.Replace("\"","\\\"")+"\"";}
+ static string Quote(string value){
+  if(String.IsNullOrEmpty(value))return "\"\"";
+  var sb=new StringBuilder("\"");int bs=0;
+  foreach(char c in value){
+   if(c=='\\'){bs++;}
+   else if(c=='"'){sb.Append('\\',bs*2+1);sb.Append('"');bs=0;}
+   else{if(bs>0){sb.Append('\\',bs);bs=0;}sb.Append(c);}
+  }
+  if(bs>0)sb.Append('\\',bs*2);
+  sb.Append('"');return sb.ToString();
+ }
  public async Task<object> Command(params object[] command){
   return await Task.Run(delegate{
    if(disposed)throw new ObjectDisposedException("mpv");
@@ -159,7 +169,7 @@ public sealed class MpvPlayer : IDisposable {
  async void MonitorExit(){try{int code=await exitTask;if(!disposed)Fail("mpv 播放器已退出，代码 "+code);}catch(Exception e){if(!disposed)Fail("mpv 进程监测失败："+e.Message);}}
  public async void Pause(bool value){paused=value;if(!ready||disposed||pauseBusy)return;pauseBusy=true;try{while(!disposed&&paused!=appliedPause){bool desired=paused.Value;await Command("set_property","pause",desired);appliedPause=desired;}}catch(Exception e){if(!disposed)Fail(e.Message);}finally{pauseBusy=false;}}
  public async Task<string> Snapshot(string path){await Command("screenshot-to-file",path,"window");return path;}
- public async Task<BitmapSource> CaptureFrame(){string path=Path.Combine(Path.GetTempPath(),"awall-"+Guid.NewGuid().ToString("N")+".png");try{await Snapshot(path);using(var stream=File.OpenRead(path)){var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();return image;}}finally{try{File.Delete(path);}catch{}}}
+ public async Task<Bitmap> CaptureFrame(){string path=Path.Combine(Path.GetTempPath(),"awall-"+Guid.NewGuid().ToString("N")+".jpg");try{await Snapshot(path);using(var stream=File.OpenRead(path))using(var img=Image.FromStream(stream,false,false)){return new Bitmap(img);}}finally{try{File.Delete(path);}catch{}}}
  public async Task<string> Stats(){var result=new Dictionary<string,object>();result["backend"]="mpv";result["paused"]=await Command("get_property","pause");result["mediaPaused"]=result["paused"];result["time"]=await Command("get_property","time-pos");result["duration"]=await Command("get_property","duration");result["width"]=await Command("get_property","width");result["height"]=await Command("get_property","height");result["loop"]=true;result["ended"]=false;return new JavaScriptSerializer().Serialize(result);}
  public async Task SeekNearEnd(){double duration=Convert.ToDouble(await Command("get_property","duration"));await Command("seek",Math.Max(0,duration-0.2),"absolute");}
  void BeginShutdown(){
@@ -174,7 +184,7 @@ public sealed class MpvPlayer : IDisposable {
    }}catch(Exception e){Log("quit IPC: "+e.Message);}
    Task<int> waiter;lock(lifecycle){waiter=exitTask;}
    bool exited=waiter==null;
-   if(waiter!=null)try{exited=waiter.Wait(100);}catch(Exception e){Log("shutdown wait failed: "+e.Message);}
+   if(waiter!=null)try{exited=waiter.Wait(450);}catch(Exception e){Log("shutdown wait failed: "+e.Message);}
    if(!exited){
     lock(lifecycle){if(process!=null){try{if(!process.HasExited)process.Kill();}catch(Exception e){Log("kill failed: "+e.Message);}}}
    }

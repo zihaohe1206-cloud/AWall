@@ -36,7 +36,7 @@ public static class Theme {
  }
  // Window / taskbar icon: WPF picks the best frame from the multi-size ICO.
  public static ImageSource AppIcon(){
-  try{string path=AssetPath("AWall.ico");if(File.Exists(path))return BitmapFrame.Create(new Uri(path),BitmapCreateOptions.None,BitmapCacheOption.OnLoad);}catch{}
+  try{string path=AssetPath("AWall.ico");if(File.Exists(path)){var f=BitmapFrame.Create(new Uri(path),BitmapCreateOptions.None,BitmapCacheOption.OnLoad);if(f.CanFreeze)f.Freeze();return f;}}catch{}
   return null;
  }
  // Smallest ICO frame that is at least `size` pixels, for the in-window logo.
@@ -45,6 +45,7 @@ public static class Theme {
    var decoder=new IconBitmapDecoder(new Uri(path),BitmapCreateOptions.None,BitmapCacheOption.OnLoad);BitmapFrame best=null;
    foreach(var frame in decoder.Frames){bool big=frame.PixelWidth>=size;bool bestBig=best!=null&&best.PixelWidth>=size;
     if(best==null||(big&&(!bestBig||frame.PixelWidth<best.PixelWidth))||(!big&&!bestBig&&frame.PixelWidth>best.PixelWidth))best=frame;}
+   if(best!=null&&best.CanFreeze)best.Freeze();
    return best;
   }catch{return null;}
  }

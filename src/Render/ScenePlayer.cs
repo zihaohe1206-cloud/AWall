@@ -1,106 +1,100 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Collections.Generic;
 using System.Text;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Media.Imaging;
 using System.Web.Script.Serialization;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace AWall {
+// Renders a wallpaper onto a pure Win32 HWND using the cheapest capable engine:
+//   - MP4 (default "builtin"): native Media Foundation + D3D11 hardware decode (0 extra processes);
+//     automatically falls back to WebView2 if the codec lacks a system decoder.
+//   - MP4 ("mpv", -WithMpv build): optional mpv child process.
+//   - MP4 ("webview2"): WebView2 video.html directly.
+//   - PKG / HTML: pure-Win32 CoreWebView2Controller sharing one slim CoreWebView2Environment
+//     across all displays, with low memory target, occlusion suspend, and on-demand PKG streaming.
 public sealed class ScenePlayer : IDisposable {
- // The property alone is applied too late for the browser's earliest surface.
  static ScenePlayer(){Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR","FF000000",EnvironmentVariableTarget.Process);}
- // Profile folders in use. A folder stays here after Dispose until its browser process has exited
- // (ReleaseProfile): creating a new environment on a folder whose old browser is still shutting
- // down fails with 0x8007139F.
- static readonly HashSet<string> activeProfiles=new HashSet<string>();
- CoreWebView2Environment environment;
- // MP4 backend. "builtin" plays through WebView2 (scene/video.html, Chromium hardware decoding,
- // nothing extra to ship). "mpv" uses the optional mpv\mpv.exe next to AWall.exe (build.ps1 -WithMpv).
- // Chosen per player when it is created; a missing mpv falls back to builtin.
- public static string VideoBackend="builtin";
- public static string MpvPath {get {return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mpv","mpv.exe");}}
- public static bool MpvAvailable {get {return File.Exists(MpvPath);}}
- public readonly bool UsesMpv;
- // Set this before creating the native controller, including its initial about:blank.
- public readonly WebView2 View = new WebView2(){DefaultBackgroundColor=System.Drawing.Color.Black};
- public bool Ready; public bool Failed; public int Warnings; public string LastError="";
- public string ReadyInfo=""; public event Action<string> Report;
- bool disposed,pointerBusy,pauseBusy; bool? paused,appliedPause; string log,profile; Item item; readonly HashSet<string> warnings=new HashSet<string>();
- readonly TaskCompletionSource<bool> closed=new TaskCompletionSource<bool>();
- bool IsVideo {get {return item!=null&&item.Type=="video";}}
- // AI-generated / hand-written single-file HTML wallpaper (library\wallpapers\html\<name>.html).
- bool IsWeb {get {return item!=null&&item.Type=="web";}}
- // A standby player is created without an item: it starts the browser process,
- // loads index.html and the engine script, then waits at "boot" until Assign().
- public bool Standby {get {return item==null;}}
- bool booted,mediaMapped; CoreWebView2 bootCore;
- // In-page scene swap: the next scene mounts in a second layer of the same
- // page while the current one keeps playing, then crossfades and the old
- // instance is destroyed. No new browser process, page load or cover capture.
- string mediaHost=MediaHost; int swapId; Item swapItem; string swapHost; CoreWebView2SharedBuffer swapBuffer;
- TaskCompletionSource<bool> swapTcs; public string LastSwapError="";
- public bool CanSwap {get {return !disposed&&Ready&&!Failed&&item!=null&&!IsVideo&&!IsWeb&&bootCore!=null&&swapTcs==null;}}
- void WriteTo(Item target,string line){try{File.AppendAllText(LogPath(target),DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff")+" "+line+Environment.NewLine);}catch{}}
- void EndSwap(TaskCompletionSource<bool> tcs,bool ok,string error){
-  if(tcs==null||swapTcs!=tcs)return;
-  if(!ok){LastSwapError=error??"未知错误";if(swapItem!=null)WriteTo(swapItem,"SWAP failed "+LastSwapError);
-   if(swapHost!=null&&View.CoreWebView2!=null)try{View.CoreWebView2.ClearVirtualHostNameToFolderMapping(swapHost);}catch{}
-   if(swapBuffer!=null)try{swapBuffer.Dispose();}catch{}}
-  swapBuffer=null;swapHost=null;swapItem=null;swapTcs=null;tcs.TrySetResult(ok);
+
+ // ---- Shared slim WebView2 environment (all displays share Browser + GPU + Network processes)
+ const string WebViewArgs=
+  "--autoplay-policy=no-user-gesture-required "+
+  "--disable-features=CalculateNativeWinOcclusion,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication,BackForwardCache,SpareRendererForSitePerProcess "+
+  "--disable-background-networking --disable-component-update --disable-sync --disable-default-apps --disable-extensions --disable-domain-reliability --disable-client-side-phishing-detection --disable-speech-api --no-first-run --mute-audio";
+
+ static readonly object envLock=new object();
+ static CoreWebView2Environment sharedEnv;
+ static Task<CoreWebView2Environment> sharedEnvTask;
+ static string sharedEnvProfile;
+ static int sharedEnvRefs;
+ static readonly HashSet<string> drainingProfiles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+ static Task<CoreWebView2Environment> AcquireEnvironment(){
+  lock(envLock){
+   if(sharedEnv!=null){sharedEnvRefs++;return Task.FromResult(sharedEnv);}
+   if(sharedEnvTask!=null&&!sharedEnvTask.IsFaulted&&!sharedEnvTask.IsCanceled){sharedEnvRefs++;return sharedEnvTask;}
+   string root=Path.Combine(AppPaths.Data,"WebView2");
+   int slot=0;string profile;
+   do{profile=Path.Combine(root,"shared-"+slot++);}while(drainingProfiles.Contains(profile));
+   sharedEnvProfile=profile;
+   sharedEnvRefs++;
+   var task=CoreWebView2Environment.CreateAsync(null,profile,new CoreWebView2EnvironmentOptions(WebViewArgs));
+   sharedEnvTask=task;
+   task.ContinueWith(t=>{
+    lock(envLock){
+     if(sharedEnvTask!=task)return;
+     if(t.Status==TaskStatus.RanToCompletion){
+      if(sharedEnvRefs>0)sharedEnv=t.Result;
+      else DrainEnvironment(t.Result,profile);
+     }else{
+      sharedEnvTask=null;sharedEnvProfile=null;
+     }
+    }
+   });
+   return task;
+  }
  }
- public async Task<bool> Swap(Item next){
-  if(!CanSwap||next==null||next.Type!="scene")return false;
-  var core=bootCore;int id=++swapId;var tcs=new TaskCompletionSource<bool>();swapTcs=tcs;swapItem=next;LastSwapError="";
-  string host="w"+id+"."+AppHost;swapHost=host;
-  bool pkg=Path.GetExtension(next.File).Equals(".pkg",StringComparison.OrdinalIgnoreCase);
-  WriteTo(next,"SWAP start id="+id+" from "+item.File);
-  try{
-   core.SetVirtualHostNameToFolderMapping(host,Path.GetDirectoryName(next.File),CoreWebView2HostResourceAccessKind.Allow);
-   bool buffered=false;
-   if(pkg){try{
-     var buffer=await CopyPkg(core,next.File,null);
-     if(buffer!=null){if(swapTcs!=tcs||disposed){buffer.Dispose();return false;}
-      core.PostSharedBufferToScript(buffer,CoreWebView2SharedBufferAccess.ReadWrite,"{\"type\":\"pkg\",\"id\":"+id+"}");swapBuffer=buffer;buffered=true;}
-    }catch(Exception ex){WriteTo(next,"PKGBUFFER fallback "+ex.Message);}}
-   if(disposed||swapTcs!=tcs)return false;
-   core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new{type="swap",id=id,pkg=pkg?Path.GetFileName(next.File):null,project=pkg?ProjectName(next.File):null,buffered=buffered,mediaBase="https://"+host}));
-  }catch(Exception ex){EndSwap(tcs,false,ex.Message);return false;}
-  if(await Task.WhenAny(tcs.Task,Task.Delay(60000))!=tcs.Task)EndSwap(tcs,false,"同页切换超时");
-  return tcs.Task.IsCompleted&&tcs.Task.Result;
+
+ static void ReleaseEnvironment(CoreWebView2Environment env){
+  CoreWebView2Environment toDrain=null;string drainProfile=null;
+  lock(envLock){
+   if(sharedEnvRefs>0)sharedEnvRefs--;
+   if(sharedEnvRefs==0){
+    toDrain=sharedEnv??env;
+    drainProfile=sharedEnvProfile;
+    sharedEnv=null;sharedEnvTask=null;sharedEnvProfile=null;
+    if(toDrain!=null&&drainProfile!=null)drainingProfiles.Add(drainProfile);
+   }
+  }
+  if(toDrain!=null&&drainProfile!=null)DrainEnvironment(toDrain,drainProfile);
  }
- void SwapMessage(string type,object val){
-  var d=val as Dictionary<string,object>;if(d==null||!d.ContainsKey("id"))return;
-  int id=Convert.ToInt32(d["id"]);if(swapTcs==null||id!=swapId)return;var tcs=swapTcs;
-  if(type=="swap-error"){EndSwap(tcs,false,d.ContainsKey("message")?Convert.ToString(d["message"]):"");return;}
-  // swapped: the page has crossfaded and destroyed the old scene.
-  string oldHost=mediaHost;var oldBuffer=pkgBuffer;
-  item=swapItem;log=LogPath(item);mediaHost=swapHost;pkgBuffer=swapBuffer;
-  warnings.Clear();Warnings=0;ReadyInfo=new JavaScriptSerializer().Serialize(d.ContainsKey("info")?d["info"]:null);
-  if(oldBuffer!=null)try{oldBuffer.Dispose();}catch{}
-  if(oldHost!=null&&View.CoreWebView2!=null)try{View.CoreWebView2.ClearVirtualHostNameToFolderMapping(oldHost);}catch{}
-  Write("SWAPPED id="+id+" "+ReadyInfo);
-  swapBuffer=null;swapHost=null;swapItem=null;swapTcs=null;tcs.TrySetResult(true);
+
+ static void DrainEnvironment(CoreWebView2Environment env,string profile){
+  int done=0;
+  Timer fallback=null;
+  Action release=delegate{
+   if(Interlocked.Exchange(ref done,1)!=0)return;
+   if(fallback!=null)try{fallback.Dispose();}catch{}
+   lock(envLock)drainingProfiles.Remove(profile);
+  };
+  fallback=new Timer(delegate{release();},null,15000,Timeout.Infinite);
+  try{env.BrowserProcessExited+=delegate{release();};}catch{release();}
  }
- string Kind {get {return IsVideo?"MP4":IsWeb?"网页":"PKG";}}
- const string AppHost="awall.local", MediaHost="wallpaper.awall.local";
- // Shared Wallpaper Engine assets, copied locally into <project>\library\we-assets (git-ignored).
- // The exe runs from <project>\\bin (or bin-next), so the project root is its parent folder.
- static readonly string Assets=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\','/')),"library","we-assets"));
- // Shared Wallpaper Engine assets are immutable for the life of the process.
- // Enumerating materials\*.tex recursively and reading TEX files used to run
- // synchronously on the UI thread for every player and every switch, which
- // stalled all WebView2 callbacks (including other monitors) during PKG load.
+
+ // ---- Shared Wallpaper Engine assets (small bounded cache; cleared when all PKG players stop)
+ static readonly string Assets=AppPaths.WeAssets;
  static readonly object assetLock=new object();
  static Task<byte[]> materialIndex;
  static readonly Dictionary<string,byte[]> assetCache=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
- static long assetCacheBytes; const long AssetCacheLimit=256L*1024*1024;
- static readonly Dictionary<string,Task> pkgWarmups=new Dictionary<string,Task>(StringComparer.OrdinalIgnoreCase);
+ static long assetCacheBytes;
+ const long AssetCacheLimit=8L*1024*1024; // 8 MB soft cap; OS page cache + Chromium HTTP cache handle the rest
+
  static Task<byte[]> MaterialIndex(){
   lock(assetLock){
    if(materialIndex==null||materialIndex.IsFaulted)materialIndex=Task.Run(delegate{
@@ -111,126 +105,173 @@ public sealed class ScenePlayer : IDisposable {
    return materialIndex;
   }
  }
+
  static Task<byte[]> ReadAsset(string path){
   lock(assetLock){byte[] cached;if(assetCache.TryGetValue(path,out cached))return Task.FromResult(cached);}
   return Task.Run(delegate{
    if(!File.Exists(path))return (byte[])null;
    var bytes=File.ReadAllBytes(path);
-   lock(assetLock){if(!assetCache.ContainsKey(path)&&assetCacheBytes+bytes.Length<=AssetCacheLimit){assetCache[path]=bytes;assetCacheBytes+=bytes.Length;}}
+   if(bytes.Length<=512*1024){
+    lock(assetLock){
+     if(!assetCache.ContainsKey(path)&&assetCacheBytes+bytes.Length<=AssetCacheLimit){
+      assetCache[path]=bytes;assetCacheBytes+=bytes.Length;
+     }
+    }
+   }
    return bytes;
   });
  }
- // Read the PKG once in the background while the WebView2 browser process is
- // still starting, so the later copy into shared memory comes from the OS file
- // cache. Players for several monitors share one warm-up read.
- static Task WarmPkg(string path){
-  lock(pkgWarmups){
-   Task task;if(pkgWarmups.TryGetValue(path,out task))return task;
-   task=Task.Run(delegate{
-    try{var chunk=new byte[1<<20];using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,1<<16,FileOptions.SequentialScan))while(f.Read(chunk,0,chunk.Length)>0){}}
-    finally{lock(pkgWarmups)pkgWarmups.Remove(path);}
-   });
-   pkgWarmups[path]=task;return task;
-  }
+
+ public static void ClearAssetCache(){
+  lock(assetLock){assetCache.Clear();assetCacheBytes=0;}
  }
- Task pkgWarm; CoreWebView2SharedBuffer pkgBuffer;
- bool IsPkg {get {return item!=null&&!IsVideo&&Path.GetExtension(item.File).Equals(".pkg",StringComparison.OrdinalIgnoreCase);}}
- public ScenePlayer(Item value,string display) {
+
+ // ---- MP4 backend selection: "builtin" (native MF + WebView2 fallback), "webview2", or "mpv"
+ public static string VideoBackend="builtin";
+ public static string MpvPath {get {return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mpv","mpv.exe");}}
+ public static bool MpvAvailable {get {return File.Exists(MpvPath);}}
+ public readonly bool UsesMpv;
+
+ const string AppHost="awall.local", MediaHost="wallpaper.awall.local";
+
+ readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
+ readonly TaskCompletionSource<bool> closed=new TaskCompletionSource<bool>();
+ readonly HashSet<string> warnings=new HashSet<string>();
+ readonly Dictionary<string,object> pendingProps=new Dictionary<string,object>();
+ readonly Dictionary<int,PkgArchive> pkgArchives=new Dictionary<int,PkgArchive>();
+
+ Item item;
+ string log;
+ IntPtr hostHwnd;
+ int hostW=1,hostH=1;
+ bool disposed,booted,mediaMapped,pauseBusy,propsBusy,occluded,suspended,usesNativeVideo,envAcquired;
+ bool? paused,appliedPause;
+ double lastPtrU=-1,lastPtrV=-1;
+ DispatcherTimer suspendTimer;
+
+ MpvPlayer mpv;
+ MfVideoPlayer nativeVideo;
+ CoreWebView2Environment environment;
+ CoreWebView2Controller controller;
+ CoreWebView2 core;
+
+ // In-page PKG swap state
+ string mediaHost=MediaHost;
+ int currentPkgId,swapId;
+ Item swapItem;
+ string swapHost;
+ TaskCompletionSource<bool> swapTcs;
+ public string LastSwapError="";
+
+ public bool Ready;
+ public bool Failed;
+ public int Warnings;
+ public string LastError="";
+ public string ReadyInfo="";
+ public event Action<string> Report;
+
+ bool IsVideo {get {return item!=null&&item.Type=="video";}}
+ bool IsWeb {get {return item!=null&&item.Type=="web";}}
+ bool IsPkg {get {return item!=null&&!IsVideo&&!IsWeb&&Path.GetExtension(item.File).Equals(".pkg",StringComparison.OrdinalIgnoreCase);}}
+ public bool NeedsPointer {get {return !IsVideo&&!usesNativeVideo&&!UsesMpv;}}
+ public bool CanSwap {get {return !disposed&&Ready&&!Failed&&item!=null&&!IsVideo&&!IsWeb&&core!=null&&swapTcs==null;}}
+ string Kind {get {return IsVideo?"MP4":IsWeb?"网页":"PKG";}}
+
+ public ScenePlayer(Item value,string display){
   item=value;
   UsesMpv=IsVideo&&VideoBackend=="mpv"&&MpvAvailable;
-  if(!IsVideo&&!IsWeb){MaterialIndex();if(IsPkg)pkgWarm=WarmPkg(item.File);}
-  string key=new string(display.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c).ToArray());
-  int slot=0;
-  // Adjacent wallpapers must not share a browser process: pausing the old
-  // renderer can otherwise stall startup of the replacement. Reuse a free slot,
-  // including after cancellation, without ever reusing the live player's slot.
-  string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AWall","WebView2",key);
-  do{profile=Path.Combine(folder,"slot-"+slot++);}while(activeProfiles.Contains(profile));
-  activeProfiles.Add(profile);
+  usesNativeVideo=IsVideo&&!UsesMpv&&VideoBackend!="webview2";
+  if(!IsVideo&&!IsWeb)MaterialIndex();
   log=LogPath(value);
  }
- static string LogPath(Item value){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AWall",value==null?"scene-standby.log":(value.Type=="video"?"video-":value.Type=="web"?"web-":"scene-")+LogName(value.File)+".log");}
- // Typed library files sit directly in pkg\ or mp4\, so name logs by file; old per-folder items keep the folder (workshop id).
- static string LogName(string file){string dir=Path.GetFileName(Path.GetDirectoryName(file));return dir.Equals("pkg",StringComparison.OrdinalIgnoreCase)||dir.Equals("mp4",StringComparison.OrdinalIgnoreCase)||dir.Equals("html",StringComparison.OrdinalIgnoreCase)?Path.GetFileNameWithoutExtension(file):dir;}
- // A typed-library PKG carries its project as <name>.json next to it; null means the folder's project.json.
+
+ static string LogPath(Item value){
+  return Path.Combine(AppPaths.Data,value==null?"scene-standby.log":(value.Type=="video"?"video-":value.Type=="web"?"web-":"scene-")+LogName(value.File)+".log");
+ }
+
+ static string LogName(string file){
+  if(String.IsNullOrEmpty(file))return "unknown";
+  string dirPath=Path.GetDirectoryName(file);
+  string dir=String.IsNullOrEmpty(dirPath)?"":Path.GetFileName(dirPath);
+  string name=String.IsNullOrEmpty(dir)||dir.Equals("pkg",StringComparison.OrdinalIgnoreCase)||dir.Equals("mp4",StringComparison.OrdinalIgnoreCase)||dir.Equals("html",StringComparison.OrdinalIgnoreCase)?Path.GetFileNameWithoutExtension(file):dir;
+  if(String.IsNullOrEmpty(name))name=Path.GetFileNameWithoutExtension(file);
+  if(String.IsNullOrEmpty(name))return "unknown";
+  var invalid=Path.GetInvalidFileNameChars();
+  return new string(name.Select(c=>Array.IndexOf(invalid,c)>=0?'_':c).ToArray());
+ }
+
  static string ProjectName(string file){var json=Path.ChangeExtension(file,".json");return File.Exists(json)?Path.GetFileName(json):null;}
- void MapMedia(){if(mediaMapped||item==null||disposed||View.CoreWebView2==null)return;View.CoreWebView2.SetVirtualHostNameToFolderMapping(MediaHost,Path.GetDirectoryName(item.File),CoreWebView2HostResourceAccessKind.Allow);mediaMapped=true;}
- public void Assign(Item value){
-  if(disposed)throw new ObjectDisposedException("ScenePlayer");
-  if(item!=null||value==null||value.Type!="scene")throw new InvalidOperationException("只能为待命的 PKG 播放器分配场景。");
-  Write("ASSIGN "+value.File+" booted="+booted);
-  item=value;log=LogPath(value);Write("ASSIGN from standby booted="+booted);
-  MaterialIndex();if(IsPkg)pkgWarm=WarmPkg(item.File);
-  MapMedia();
-  if(booted)SendLoad(bootCore);
- }
- void Write(string line){ try{File.AppendAllText(log,DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff")+" "+line+Environment.NewLine);}catch{} }
- void Response(CoreWebView2WebResourceRequestedEventArgs e,byte[] bytes,string mime,int code,string cache="no-store"){e.Response=View.CoreWebView2.Environment.CreateWebResourceResponse(new MemoryStream(bytes),code,code==200?"OK":code==403?"Forbidden":"Not Found","Content-Type: "+mime+"\r\nAccess-Control-Allow-Origin: https://awall.local\r\nCache-Control: "+cache);}
- void Json(CoreWebView2WebResourceRequestedEventArgs e,object value){Response(e,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(value)),"application/json",200);}
- void Resource(object s,CoreWebView2WebResourceRequestedEventArgs e){
-  try{
-   var uri=new Uri(e.Request.Uri);
-   if(uri.Scheme=="https"&&(uri.Host==AppHost||uri.Host.EndsWith("."+AppHost,StringComparison.OrdinalIgnoreCase))){
-    if(uri.Host!=AppHost||!uri.AbsolutePath.StartsWith("/api/local-assets"))return;
-    string rel=Uri.UnescapeDataString(uri.AbsolutePath.Substring("/api/local-assets".Length)).TrimStart('/');
-    if(rel==""){Json(e,new{ok=Directory.Exists(Assets),roots=new[]{new{id="we",dir="local"}}});return;}
-    if(rel=="we/materials/index.json"){Deferred(e,MaterialIndex(),"application/json");return;}
-    if(!rel.StartsWith("we/"))throw new IOException("Unknown assets root");
-    var path=Path.GetFullPath(Path.Combine(Assets,rel.Substring(3).Replace('/',Path.DirectorySeparatorChar)));
-    if(!path.StartsWith(Assets+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)){Response(e,new byte[0],"text/plain",404);return;}
-    Deferred(e,ReadAsset(path),"application/octet-stream");return;
+
+ void Write(string line){AppLog.Write(log,DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff")+" "+line);}
+ void WriteTo(Item target,string line){AppLog.Write(LogPath(target),DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff")+" "+line);}
+
+ public async Task Initialize(IntPtr host,int width,int height){
+  hostHwnd=host;hostW=Math.Max(1,width);hostH=Math.Max(1,height);
+  if(IsVideo&&UsesMpv){
+   mpv=new MpvPlayer(item.File,host);
+   mpv.Report=delegate(string error){
+    if(disposed)return;
+    if(error!=null){Fail(error);return;}
+    Ready=true;if(paused.HasValue)Pause(paused.Value);
+    if(Report!=null)Report("MP4 / mpv 首帧已就绪。");
+   };
+   await mpv.Initialize();
+   return;
+  }
+  if(IsVideo&&usesNativeVideo){
+   var mf=new MfVideoPlayer(item.File,host,hostW,hostH);
+   nativeVideo=mf;
+   var initTcs=new TaskCompletionSource<string>();
+   mf.Report=delegate(string error){
+    if(disposed)return;
+    if(!initTcs.Task.IsCompleted){initTcs.TrySetResult(error);return;}
+    if(error!=null)Fail(error);
+   };
+   var initTask=mf.Initialize();
+   string mfError=await initTcs.Task;
+   if(disposed)return;
+   if(mfError==null){
+    Ready=true;
+    if(paused.HasValue)Pause(paused.Value);
+    Write("READY native-mf "+hostW+"x"+hostH);
+    if(Report!=null)Report("MP4 首帧已就绪（原生硬件解码）。");
+    return;
    }
-   if(uri.Scheme=="data"||uri.Scheme=="blob"||uri.Scheme=="about")return;
-   // The one network exception: library files from allowlisted CDNs, downloaded once and cached.
-   if(IsWeb&&WebCdn.Allowed(uri)&&e.Request.Method=="GET"){Cdn(e,uri);return;}
-   // HTML wallpapers run offline: external CDNs, fonts and APIs are refused and reported once per host.
-   if(IsWeb)Warn("已拦截外部资源 "+uri.Host+"（只放行 jsdelivr / unpkg / cdnjs 的库文件）");
-   Response(e,new byte[0],"text/plain",403);
-  }catch{Response(e,new byte[0],"text/plain",404);}
+   // Native codec unavailable (e.g. missing HEVC/AV1 extension): fall back seamlessly to WebView2.
+   Write("NATIVE-MF fallback to WebView2: "+mfError);
+   usesNativeVideo=false;
+   nativeVideo=null;
+   try{mf.Dispose();}catch{}
+  }
+  await InitializeWebView();
  }
- // File work runs on the thread pool; only the response object is created
- // back on the UI thread. The engine requests these with cache:"force-cache",
- // so let the per-profile HTTP cache keep them across switches.
- async void Deferred(CoreWebView2WebResourceRequestedEventArgs e,Task<byte[]> work,string mime){
-  var deferral=e.GetDeferral();
+
+ async Task InitializeWebView(){
   try{
-   byte[] bytes=null;try{bytes=await work;}catch{}
-   if(disposed||View.CoreWebView2==null)return;
-   if(bytes==null)Response(e,new byte[0],"text/plain",404);
-   else Response(e,bytes,mime,200,"max-age=31536000, immutable");
-  }catch{}
-  finally{deferral.Complete();}
- }
- async void Cdn(CoreWebView2WebResourceRequestedEventArgs e,Uri uri){
-  var deferral=e.GetDeferral();
-  try{
-   var entry=await WebCdn.Get(uri);
-   if(disposed||View.CoreWebView2==null)return;
-   var env=View.CoreWebView2.Environment;
-   string path=uri.AbsolutePath.Length>80?uri.AbsolutePath.Substring(0,77)+"...":uri.AbsolutePath;
-   if(entry.Error!=null){Warn("CDN 资源不可用 "+uri.Host+path+"："+entry.Error);e.Response=env.CreateWebResourceResponse(new MemoryStream(),404,"Not Found","Access-Control-Allow-Origin: *");return;}
-   if(entry.Location!=null){Write("CDN redirect "+uri.AbsoluteUri+" -> "+entry.Location);e.Response=env.CreateWebResourceResponse(new MemoryStream(),302,"Found","Location: "+entry.Location+"\r\nAccess-Control-Allow-Origin: *");return;}
-   if(entry.Downloaded)Write("CDN downloaded "+uri.AbsoluteUri+" "+entry.Body.Length+" bytes");
-   // Module scripts load cross-origin from the wallpaper's host, so CORS must allow it.
-   e.Response=env.CreateWebResourceResponse(new MemoryStream(entry.Body),200,"OK","Content-Type: "+entry.Mime+"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: max-age=31536000, immutable");
-  }catch(Exception ex){Write("CDN "+uri.AbsoluteUri+" "+ex.Message);}
-  finally{deferral.Complete();}
- }
- MpvPlayer mpv;
- public async Task Initialize(IntPtr host){
-  if(IsVideo&&UsesMpv){mpv=new MpvPlayer(item.File,host);mpv.Report=delegate(string error){if(disposed)return;if(error!=null){Fail(error);return;}Ready=true;if(paused.HasValue)Pause(paused.Value);if(Report!=null)Report("MP4 / mpv 首帧已就绪。");};await mpv.Initialize();return;}
-  try{
-   // A replacement renders beneath the old wallpaper until its first frame.
-   // Native occlusion tracking would otherwise throttle that staging renderer.
-   Write("INIT create-environment profile="+profile);
-   var env=await CoreWebView2Environment.CreateAsync(null,profile,new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion"));
-   environment=env;if(disposed)return;
-   Write("INIT create-controller");
-   await View.EnsureCoreWebView2Async(env);if(disposed)return;
-   Write("INIT controller-ready");
-   var core=View.CoreWebView2;
-   core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.AreDevToolsEnabled=false;
-   core.Settings.IsStatusBarEnabled=false;core.Settings.AreHostObjectsAllowed=false;core.Settings.IsZoomControlEnabled=false;
+   Write("INIT acquire-shared-environment");
+   var env=await AcquireEnvironment();
+   envAcquired=true;
+   environment=env;
+   if(disposed)return;
+
+   Write("INIT create-controller "+hostW+"x"+hostH);
+   var ctrl=await env.CreateCoreWebView2ControllerAsync(hostHwnd);
+   if(disposed){try{ctrl.Close();}catch{}return;}
+   controller=ctrl;
+   controller.DefaultBackgroundColor=Color.Black;
+   controller.Bounds=new Rectangle(0,0,hostW,hostH);
+   controller.IsVisible=true;
+   core=controller.CoreWebView2;
+
+   try{core.MemoryUsageTargetLevel=CoreWebView2MemoryUsageTargetLevel.Low;}catch{}
+   try{core.IsMuted=true;}catch{}
+   core.Settings.AreDefaultContextMenusEnabled=false;
+   core.Settings.AreDevToolsEnabled=false;
+   core.Settings.IsStatusBarEnabled=false;
+   core.Settings.AreHostObjectsAllowed=false;
+   core.Settings.IsZoomControlEnabled=false;
+   try{core.Settings.IsGeneralAutofillEnabled=false;core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsPinchZoomEnabled=false;core.Settings.IsBuiltInErrorPageEnabled=false;}catch{}
+
    core.SetVirtualHostNameToFolderMapping(AppHost,Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"scene"),CoreWebView2HostResourceAccessKind.DenyCors);
    MapMedia();
    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
@@ -238,134 +279,400 @@ public sealed class ScenePlayer : IDisposable {
    core.PermissionRequested+=delegate(object sender,CoreWebView2PermissionRequestedEventArgs e){e.State=CoreWebView2PermissionState.Deny;};
    core.NewWindowRequested+=delegate(object sender,CoreWebView2NewWindowRequestedEventArgs e){e.Handled=true;};
    core.DownloadStarting+=delegate(object sender,CoreWebView2DownloadStartingEventArgs e){e.Cancel=true;};
-   core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){if(!e.Uri.StartsWith("https://awall.local/",StringComparison.OrdinalIgnoreCase)&&!(IsWeb&&e.Uri.StartsWith("https://"+MediaHost+"/",StringComparison.OrdinalIgnoreCase)))e.Cancel=true;};
-   core.ProcessFailed+=delegate(object sender,CoreWebView2ProcessFailedEventArgs e){Fail("WebView2: "+e.ProcessFailedKind);};
-   core.WebMessageReceived+=delegate(object sender,CoreWebView2WebMessageReceivedEventArgs e){
-    if(disposed)return;
-    if(!e.Source.StartsWith("https://awall.local/",StringComparison.OrdinalIgnoreCase)&&!(IsWeb&&e.Source.StartsWith("https://"+MediaHost+"/",StringComparison.OrdinalIgnoreCase)))return;
-    try{
-     var msg=new JavaScriptSerializer(){MaxJsonLength=4*1024*1024}.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
-     string type=Convert.ToString(msg["type"]);object val=msg.ContainsKey("value")?msg["value"]:null;
-     if(IsWeb&&type!="ready"&&type!="diagnostic")return;
-     if(type=="boot"){if(booted)return;booted=true;bootCore=core;Write("BOOT"+(item==null?" standby":""));if(item!=null)SendLoad(core);}
-     else if(type=="ready"){if(Ready||Failed)return;Ready=true;ReadyInfo=new JavaScriptSerializer().Serialize(val);if(paused.HasValue)Pause(paused.Value);if(IsWeb&&pendingProps.Count>0){var first=pendingProps.First();SetProperty(first.Key,first.Value);}Write("READY "+ReadyInfo);if(Report!=null)Report(IsVideo?"MP4 首帧已就绪（内置播放器）。":Kind+" 首帧已就绪；诊断警告 "+Warnings+" 条。");}
-     else if(type=="swapped"||type=="swap-error")SwapMessage(type,val);
-     else if(type=="error")Fail(Convert.ToString(val));
-     else if(type=="diagnostic"&&swapItem!=null&&(val as Dictionary<string,object>)!=null&&(val as Dictionary<string,object>).ContainsKey("swap")){var sd=(Dictionary<string,object>)val;WriteTo(swapItem,Convert.ToString(sd["level"])+" "+Convert.ToString(sd["message"]));}
-     else if(type=="diagnostic"){var d=val as Dictionary<string,object>;string level=Convert.ToString(d["level"]);string message=Convert.ToString(d["message"]);if(level=="warn"){if(!warnings.Add(message))return;Warnings=warnings.Count;if(Report!=null)Report(Kind+" 兼容性警告 "+Warnings+" 条："+message);}Write(level+" "+message);}
-    }catch(Exception ex){Write("MESSAGE "+ex.Message);}
+   core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){
+    if(!e.Uri.StartsWith("https://awall.local/",StringComparison.OrdinalIgnoreCase)&&!(IsWeb&&e.Uri.StartsWith("https://"+MediaHost+"/",StringComparison.OrdinalIgnoreCase)))e.Cancel=true;
    };
-   core.NavigationCompleted+=delegate(object sender,CoreWebView2NavigationCompletedEventArgs e){Write("NAV completed ok="+e.IsSuccess+" status="+e.WebErrorStatus);if(IsWeb&&!e.IsSuccess&&!Ready)Fail("网页加载失败："+e.WebErrorStatus);
-    // A page without a parameter listener reloads on change; re-apply the pause state to the fresh document.
-    if(IsWeb&&e.IsSuccess&&Ready&&paused.HasValue){appliedPause=null;Pause(paused.Value);}};
+   core.ProcessFailed+=delegate(object sender,CoreWebView2ProcessFailedEventArgs e){Fail("WebView2: "+e.ProcessFailedKind);};
+   core.WebMessageReceived+=OnWebMessage;
+   core.NavigationCompleted+=delegate(object sender,CoreWebView2NavigationCompletedEventArgs e){
+    Write("NAV completed ok="+e.IsSuccess+" status="+e.WebErrorStatus);
+    if(IsWeb&&!e.IsSuccess&&!Ready)Fail("网页加载失败："+e.WebErrorStatus);
+    if(IsWeb&&e.IsSuccess&&Ready&&paused.HasValue){appliedPause=null;Pause(paused.Value);}
+   };
+
    if(IsWeb){
-    // The shim must be registered before navigation so it runs ahead of page scripts.
     string shim=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"scene","web-shim.js");
     if(!File.Exists(shim))throw new FileNotFoundException("缺少 scene\\web-shim.js，请重新构建。",shim);
-    // Current parameter values (defaults + saved) are visible to page scripts from the first line.
-    await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__awallProps="+WebProperties.Json(WebProperties.Values(item))+";");if(disposed)return;
-    await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(shim,Encoding.UTF8));if(disposed)return;
+    await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__awallProps="+WebProperties.Json(WebProperties.Values(item))+";");
+    if(disposed)return;
+    await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(shim,Encoding.UTF8));
+    if(disposed)return;
     Write("WEB navigate "+item.File);
     core.Navigate("https://"+MediaHost+"/"+Uri.EscapeDataString(Path.GetFileName(item.File)));
     return;
    }
    core.Navigate(IsVideo?"https://awall.local/video.html":"https://awall.local/index.html?localAssets=1");
-  }catch(Exception ex){Write("INIT EXCEPTION "+ex.ToString());Fail(ex.Message);}
+  }catch(Exception ex){Write("INIT EXCEPTION "+ex);Fail(ex.Message);}
  }
- // PKG bytes used to be fetched through the virtual host mapping, which pipes
- // the whole package (often hundreds of MB) through the browser's network
- // stack before the renderer can parse it. Copy it into WebView2 shared memory
- // instead; the page receives an ArrayBuffer over the same memory with no
- // further copy. Any failure falls back to the old fetch path.
- async void SendLoad(CoreWebView2 core){
-  bool buffered=false;
-  if(IsPkg){try{buffered=await PostPkgBuffer(core);}catch(Exception ex){Write("PKGBUFFER fallback "+ex.Message);}}
+
+ void MapMedia(){
+  if(mediaMapped||item==null||disposed||core==null)return;
+  core.SetVirtualHostNameToFolderMapping(MediaHost,Path.GetDirectoryName(item.File),CoreWebView2HostResourceAccessKind.Allow);
+  mediaMapped=true;
+ }
+
+ public void Resize(int width,int height){
+  hostW=Math.Max(1,width);hostH=Math.Max(1,height);
   if(disposed)return;
-  try{core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new{type="load",video=IsVideo?Path.GetFileName(item.File):null,pkg=IsPkg?Path.GetFileName(item.File):null,project=IsPkg?ProjectName(item.File):null,buffered=buffered}));}
-  catch(Exception ex){Write("LOAD "+ex.Message);}
+  if(nativeVideo!=null){nativeVideo.Resize(hostW,hostH);return;}
+  if(controller!=null)try{controller.Bounds=new Rectangle(0,0,hostW,hostH);}catch{}
  }
- async Task<bool> PostPkgBuffer(CoreWebView2 core){
-  var clock=Stopwatch.StartNew();
-  var buffer=await CopyPkg(core,item.File,pkgWarm);
-  if(buffer==null)return false;
-  if(disposed){buffer.Dispose();return false;}
-  try{core.PostSharedBufferToScript(buffer,CoreWebView2SharedBufferAccess.ReadWrite,"{\"type\":\"pkg\",\"id\":0}");}
-  catch{buffer.Dispose();throw;}
-  pkgBuffer=buffer;
-  Write("PKGBUFFER "+buffer.Size+" bytes total="+clock.ElapsedMilliseconds+"ms");
-  return true;
- }
- // Copy a PKG into a new WebView2 shared buffer off the UI thread.
- async Task<CoreWebView2SharedBuffer> CopyPkg(CoreWebView2 core,string file,Task warm){
-  long length=new FileInfo(file).Length;
-  if(length<=0||length>int.MaxValue)return null;
-  if(warm!=null)try{await warm;}catch{}
-  if(disposed)return null;
-  var buffer=core.Environment.CreateSharedBuffer((ulong)length);
+
+ void OnWebMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
+  if(disposed)return;
+  if(!e.Source.StartsWith("https://awall.local/",StringComparison.OrdinalIgnoreCase)&&!(IsWeb&&e.Source.StartsWith("https://"+MediaHost+"/",StringComparison.OrdinalIgnoreCase)))return;
   try{
-   IntPtr target=buffer.Buffer;
-   long copied=await Task.Run(delegate{
-    long offset=0;var chunk=new byte[1<<20];
-    using(var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,1<<16,FileOptions.SequentialScan)){
-     int read;while(offset<length&&(read=f.Read(chunk,0,(int)Math.Min(chunk.Length,length-offset)))>0){Marshal.Copy(chunk,0,new IntPtr(target.ToInt64()+offset),read);offset+=read;}
+   var msg=new JavaScriptSerializer(){MaxJsonLength=4*1024*1024}.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
+   string type=Convert.ToString(msg["type"]);
+   object val=msg.ContainsKey("value")?msg["value"]:null;
+   if(IsWeb&&type!="ready"&&type!="diagnostic")return;
+   if(type=="boot"){
+    if(booted)return;booted=true;Write("BOOT");
+    if(item!=null)SendLoad();
+   }else if(type=="ready"){
+    if(Ready||Failed)return;
+    Ready=true;ReadyInfo=new JavaScriptSerializer().Serialize(val);
+    if(paused.HasValue)Pause(paused.Value);
+    if(IsWeb&&pendingProps.Count>0)FlushProperties();
+    Write("READY "+ReadyInfo);
+    if(Report!=null)Report(IsVideo?"MP4 首帧已就绪（WebView2 播放器）。":Kind+" 首帧已就绪；诊断警告 "+Warnings+" 条。");
+   }else if(type=="swapped"||type=="swap-error"){
+    SwapMessage(type,val);
+   }else if(type=="error"){
+    Fail(Convert.ToString(val));
+   }else if(type=="diagnostic"&&swapItem!=null&&(val as Dictionary<string,object>)!=null&&(val as Dictionary<string,object>).ContainsKey("swap")){
+    var sd=(Dictionary<string,object>)val;WriteTo(swapItem,Convert.ToString(sd["level"])+" "+Convert.ToString(sd["message"]));
+   }else if(type=="diagnostic"){
+    var d=val as Dictionary<string,object>;
+    if(d!=null){
+     string level=Convert.ToString(d["level"]);string message=Convert.ToString(d["message"]);
+     if(level=="warn"){if(!warnings.Add(message))return;Warnings=warnings.Count;if(Report!=null)Report(Kind+" 兼容性警告 "+Warnings+" 条："+message);}
+     Write(level+" "+message);
     }
-    return offset;
-   });
-   if(disposed)return null;
-   if(copied!=length)throw new IOException("PKG 读取长度不一致："+copied+"/"+length);
-   var result=buffer;buffer=null;return result;
-  }finally{if(buffer!=null)try{buffer.Dispose();}catch{}}
+   }
+  }catch(Exception ex){Write("MESSAGE "+ex.Message);}
  }
+
+ async void SendLoad(){
+  try{
+   int pkgId=0;string[] fonts=null;bool streamPkg=false;
+   if(IsPkg){
+    var archive=await Task.Run(delegate{return PkgArchive.Open(item.File);});
+    if(disposed)return;
+    if(archive!=null){
+     pkgId=++currentPkgId;
+     lock(pkgArchives)pkgArchives[pkgId]=archive;
+     fonts=archive.Fonts.ToArray();
+     streamPkg=true;
+     Write("PKGINDEX id="+pkgId+" fileSize="+archive.FileSize+" fonts="+fonts.Length);
+    }
+   }
+   if(disposed||core==null)return;
+   core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new{
+    type="load",
+    video=IsVideo?Path.GetFileName(item.File):null,
+    pkg=IsPkg?Path.GetFileName(item.File):null,
+    project=IsPkg?ProjectName(item.File):null,
+    streamPkg=streamPkg,
+    pkgId=pkgId,
+    fonts=fonts
+   }));
+  }catch(Exception ex){Write("LOAD "+ex.Message);}
+ }
+
+ // ---- In-page PKG swap (zero new browser / controller creation)
+ void EndSwap(TaskCompletionSource<bool> tcs,bool ok,string error){
+  if(tcs==null||swapTcs!=tcs)return;
+  if(!ok){
+   LastSwapError=error??"未知错误";
+   if(swapItem!=null)WriteTo(swapItem,"SWAP failed "+LastSwapError);
+   if(swapHost!=null&&core!=null)try{core.ClearVirtualHostNameToFolderMapping(swapHost);}catch{}
+   lock(pkgArchives)pkgArchives.Remove(swapId);
+  }
+  swapHost=null;swapItem=null;swapTcs=null;tcs.TrySetResult(ok);
+ }
+
+ public async Task<bool> Swap(Item next){
+  if(!CanSwap||next==null||next.Type!="scene")return false;
+  EnsureResumed();
+  int id=++swapId;var tcs=new TaskCompletionSource<bool>();swapTcs=tcs;swapItem=next;LastSwapError="";
+  string host="w"+id+"."+AppHost;swapHost=host;
+  bool pkg=Path.GetExtension(next.File).Equals(".pkg",StringComparison.OrdinalIgnoreCase);
+  WriteTo(next,"SWAP start id="+id+" from "+item.File);
+  try{
+   core.SetVirtualHostNameToFolderMapping(host,Path.GetDirectoryName(next.File),CoreWebView2HostResourceAccessKind.Allow);
+   bool streamPkg=false;string[] fonts=null;
+   if(pkg){
+    var archive=await Task.Run(delegate{return PkgArchive.Open(next.File);});
+    if(disposed||swapTcs!=tcs){
+     if(core!=null)try{core.ClearVirtualHostNameToFolderMapping(host);}catch{}
+     return false;
+    }
+    if(archive!=null){
+     lock(pkgArchives)pkgArchives[id]=archive;
+     fonts=archive.Fonts.ToArray();
+     streamPkg=true;
+    }
+   }
+   if(disposed||swapTcs!=tcs||core==null){
+    lock(pkgArchives)pkgArchives.Remove(id);
+    if(core!=null)try{core.ClearVirtualHostNameToFolderMapping(host);}catch{}
+    return false;
+   }
+   core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new{
+    type="swap",id=id,pkg=pkg?Path.GetFileName(next.File):null,project=pkg?ProjectName(next.File):null,
+    streamPkg=streamPkg,pkgId=id,fonts=fonts,mediaBase="https://"+host
+   }));
+  }catch(Exception ex){EndSwap(tcs,false,ex.Message);return false;}
+  if(await Task.WhenAny(tcs.Task,Task.Delay(60000))!=tcs.Task)EndSwap(tcs,false,"同页切换超时");
+  return tcs.Task.IsCompleted&&tcs.Task.Result;
+ }
+
+ void SwapMessage(string type,object val){
+  var d=val as Dictionary<string,object>;if(d==null||!d.ContainsKey("id"))return;
+  int id=Convert.ToInt32(d["id"]);if(swapTcs==null||id!=swapId)return;var tcs=swapTcs;
+  if(type=="swap-error"){EndSwap(tcs,false,d.ContainsKey("message")?Convert.ToString(d["message"]):"");return;}
+  string oldHost=mediaHost;int oldPkgId=currentPkgId;
+  item=swapItem;log=LogPath(item);mediaHost=swapHost;currentPkgId=id;
+  warnings.Clear();Warnings=0;ReadyInfo=new JavaScriptSerializer().Serialize(d.ContainsKey("info")?d["info"]:null);
+  lock(pkgArchives){if(oldPkgId>0&&oldPkgId!=id)pkgArchives.Remove(oldPkgId);}
+  if(oldHost!=null&&core!=null)try{core.ClearVirtualHostNameToFolderMapping(oldHost);}catch{}
+  Write("SWAPPED id="+id+" "+ReadyInfo);
+  swapHost=null;swapItem=null;swapTcs=null;tcs.TrySetResult(true);
+ }
+
+ // ---- WebView2 resource interception (shared assets, streamed PKG entries, allowlisted CDN)
+ void Response(CoreWebView2WebResourceRequestedEventArgs e,byte[] bytes,string mime,int code,string cache="no-store"){
+  if(core==null)return;
+  e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),code,code==200?"OK":code==403?"Forbidden":"Not Found","Content-Type: "+mime+"\r\nAccess-Control-Allow-Origin: https://awall.local\r\nCache-Control: "+cache);
+ }
+
+ void Json(CoreWebView2WebResourceRequestedEventArgs e,object value){
+  Response(e,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(value)),"application/json",200);
+ }
+
+ void Resource(object s,CoreWebView2WebResourceRequestedEventArgs e){
+  try{
+   var uri=new Uri(e.Request.Uri);
+   if(uri.Scheme=="https"&&(uri.Host==AppHost||uri.Host.EndsWith("."+AppHost,StringComparison.OrdinalIgnoreCase))){
+    if(uri.Host.Equals("pkg."+AppHost,StringComparison.OrdinalIgnoreCase)){
+     HandlePkgEntry(e,uri.AbsolutePath.TrimStart('/'));
+     return;
+    }
+    if(uri.Host!=AppHost||!uri.AbsolutePath.StartsWith("/api/local-assets",StringComparison.Ordinal))return;
+    string rel=Uri.UnescapeDataString(uri.AbsolutePath.Substring("/api/local-assets".Length)).TrimStart('/');
+    if(rel==""){Json(e,new{ok=Directory.Exists(Assets),roots=new[]{new{id="we",dir="local"}}});return;}
+    if(rel=="we/materials/index.json"){Deferred(e,MaterialIndex(),"application/json","max-age=31536000, immutable");return;}
+    if(!rel.StartsWith("we/",StringComparison.Ordinal))throw new IOException("Unknown assets root");
+    var path=Path.GetFullPath(Path.Combine(Assets,rel.Substring(3).Replace('/',Path.DirectorySeparatorChar)));
+    string assetsPrefix=Assets.EndsWith(Path.DirectorySeparatorChar.ToString())?Assets:Assets+Path.DirectorySeparatorChar;
+    if(!path.StartsWith(assetsPrefix,StringComparison.OrdinalIgnoreCase)){Response(e,new byte[0],"text/plain",404);return;}
+    Deferred(e,ReadAsset(path),"application/octet-stream","max-age=31536000, immutable");return;
+   }
+   if(uri.Scheme=="data"||uri.Scheme=="blob"||uri.Scheme=="about")return;
+   if(IsWeb&&WebCdn.Allowed(uri)&&e.Request.Method=="GET"){Cdn(e,uri);return;}
+   if(IsWeb)Warn("已拦截外部资源 "+uri.Host+"（只放行 jsdelivr / unpkg / cdnjs 的库文件）");
+   Response(e,new byte[0],"text/plain",403);
+  }catch(Exception ex){Write("RESOURCE ERR "+e.Request.Uri+" "+ex.Message);try{Response(e,new byte[0],"text/plain",404);}catch{}}
+ }
+
+ void HandlePkgEntry(CoreWebView2WebResourceRequestedEventArgs e,string tail){
+  int slash=tail.IndexOf('/');
+  int id;
+  if(slash<=0||!int.TryParse(tail.Substring(0,slash),out id)){Write("PKGENTRY bad-tail "+tail);Response(e,new byte[0],"text/plain",404);return;}
+  string entryName=Uri.UnescapeDataString(tail.Substring(slash+1));
+  PkgArchive archive;
+  lock(pkgArchives){if(!pkgArchives.TryGetValue(id,out archive)){Write("PKGENTRY no-id "+id);Response(e,new byte[0],"text/plain",404);return;}}
+  // Fast-path 404 in memory (zero disk I/O for missing optional files).
+  if(!archive.Has(entryName)){Response(e,new byte[0],"text/plain",404);return;}
+  Deferred(e,Task.Run(delegate{return archive.Read(entryName);}),"application/octet-stream","no-store");
+ }
+
+ async void Deferred(CoreWebView2WebResourceRequestedEventArgs e,Task<byte[]> work,string mime,string cache){
+  CoreWebView2Deferral deferral=null;
+  try{
+   deferral=e.GetDeferral();
+   byte[] bytes=null;try{bytes=await work;}catch(Exception ex){Write("DEFERRED WORK ERR "+ex.Message);}
+   if(disposed||core==null)return;
+   if(bytes==null)Response(e,new byte[0],"text/plain",404);
+   else Response(e,bytes,mime,200,cache);
+  }catch(Exception ex){Write("DEFERRED ERR "+ex.Message);}
+  finally{if(deferral!=null)try{deferral.Complete();}catch{}}
+ }
+
+ async void Cdn(CoreWebView2WebResourceRequestedEventArgs e,Uri uri){
+  CoreWebView2Deferral deferral=null;
+  try{
+   deferral=e.GetDeferral();
+   var entry=await WebCdn.Get(uri);
+   if(disposed||core==null)return;
+   var env=core.Environment;
+   string path=uri.AbsolutePath.Length>80?uri.AbsolutePath.Substring(0,77)+"...":uri.AbsolutePath;
+   if(entry.Error!=null){Warn("CDN 资源不可用 "+uri.Host+path+"："+entry.Error);e.Response=env.CreateWebResourceResponse(new MemoryStream(),404,"Not Found","Access-Control-Allow-Origin: *");return;}
+   if(entry.Location!=null){Write("CDN redirect "+uri.AbsoluteUri+" -> "+entry.Location);e.Response=env.CreateWebResourceResponse(new MemoryStream(),302,"Found","Location: "+entry.Location+"\r\nAccess-Control-Allow-Origin: *");return;}
+   if(entry.Downloaded)Write("CDN downloaded "+uri.AbsoluteUri+" "+entry.Body.Length+" bytes");
+   e.Response=env.CreateWebResourceResponse(new MemoryStream(entry.Body),200,"OK","Content-Type: "+entry.Mime+"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: max-age=31536000, immutable");
+  }catch(Exception ex){Write("CDN "+uri.AbsoluteUri+" "+ex.Message);}
+  finally{if(deferral!=null)try{deferral.Complete();}catch{}}
+ }
+
  void Warn(string message){if(disposed||!warnings.Add(message))return;Warnings=warnings.Count;Write("warn "+message);if(Report!=null)Report(Kind+" 警告 "+Warnings+" 条："+message);}
  void Fail(string message){if(disposed)return;Failed=true;Ready=false;LastError=message;Write("ERROR "+message);if(Report!=null)Report(Kind+" 加载失败："+message);}
+
+ // ---- Playback control, occlusion suspension, properties & pointer
  public async void Pause(bool value){
-  paused=value;if(mpv!=null){mpv.Pause(value);return;}if(disposed||!Ready||View.CoreWebView2==null||pauseBusy)return;
+  paused=value;
+  if(mpv!=null){mpv.Pause(value);return;}
+  if(nativeVideo!=null){nativeVideo.Pause(value);return;}
+  if(disposed||!Ready||core==null||pauseBusy)return;
+  if(!value)EnsureResumed();
+  if(suspended&&value){appliedPause=true;return;}
   pauseBusy=true;
-  try{while(!disposed&&Ready&&appliedPause!=paused){bool desired=paused.Value;await View.CoreWebView2.ExecuteScriptAsync("window.awallPause && window.awallPause("+(desired?"true":"false")+")");appliedPause=desired;}}
-  catch(Exception ex){Write("PAUSE "+ex.Message);}finally{pauseBusy=false;}
+  try{
+   while(!disposed&&Ready&&core!=null&&appliedPause!=paused){
+    bool desired=paused.Value;
+    if(suspended&&desired){appliedPause=true;break;}
+    await core.ExecuteScriptAsync("window.awallPause && window.awallPause("+(desired?"true":"false")+")");
+    appliedPause=desired;
+   }
+  }catch(Exception ex){Write("PAUSE "+ex.Message);}
+  finally{pauseBusy=false;}
  }
- // Live parameter change from the properties window. Rapid slider moves are coalesced:
- // only the latest value of each property is sent while a script call is in flight.
- readonly Dictionary<string,object> pendingProps=new Dictionary<string,object>(); bool propsBusy;
- public async void SetProperty(string name,object value){
-  if(!IsWeb||disposed)return;pendingProps[name]=value;if(propsBusy||!Ready||View.CoreWebView2==null)return;
+
+ // Desktop is completely hidden (fullscreen game/video, locked screen, or idle overlay):
+ // after 2.5s of occlusion, hide & suspend the WebView2 renderer so CPU/GPU drop to 0% and RAM shrinks.
+ public void SetOccluded(bool value){
+  if(disposed||occluded==value)return;
+  occluded=value;
+  if(mpv!=null||nativeVideo!=null||core==null)return;
+  if(!value){
+   StopSuspendTimer();
+   EnsureResumed();
+  }else if(Ready){
+   StopSuspendTimer();
+   suspendTimer=new DispatcherTimer(TimeSpan.FromMilliseconds(2500),DispatcherPriority.Background,delegate{
+    StopSuspendTimer();
+    TrySuspendNow();
+   },dispatcher);
+   suspendTimer.Start();
+  }
+ }
+
+ void StopSuspendTimer(){if(suspendTimer!=null){suspendTimer.Stop();suspendTimer=null;}}
+
+ async void TrySuspendNow(){
+  if(disposed||!occluded||!Ready||core==null||controller==null||suspended||swapTcs!=null)return;
+  try{
+   controller.IsVisible=false;
+   bool ok=await core.TrySuspendAsync();
+   if(!disposed&&occluded&&ok){suspended=true;Write("SUSPENDED");}
+   else if(!disposed&&!occluded&&controller!=null){controller.IsVisible=true;try{core.Resume();}catch{}}
+  }catch{}
+ }
+
+ void EnsureResumed(){
+  StopSuspendTimer();
+  if(disposed||core==null)return;
+  if(suspended){
+   suspended=false;
+   try{core.Resume();}catch{}
+   Write("RESUMED");
+  }
+  if(controller!=null)try{if(!controller.IsVisible)controller.IsVisible=true;}catch{}
+ }
+
+ public void SetProperty(string name,object value){
+  if(!IsWeb||disposed)return;
+  pendingProps[name]=value;
+  FlushProperties();
+ }
+
+ async void FlushProperties(){
+  if(propsBusy||!Ready||disposed||core==null||pendingProps.Count==0)return;
+  EnsureResumed();
   propsBusy=true;
-  try{while(pendingProps.Count>0&&!disposed&&View.CoreWebView2!=null){var batch=new Dictionary<string,object>(pendingProps);pendingProps.Clear();await View.CoreWebView2.ExecuteScriptAsync("window.awallProperties && window.awallProperties("+WebProperties.Json(batch)+")");}}
-  catch(Exception ex){Write("PROPERTY "+ex.Message);}finally{propsBusy=false;}
+  try{
+   while(pendingProps.Count>0&&!disposed&&core!=null){
+    var batch=new Dictionary<string,object>(pendingProps);pendingProps.Clear();
+    await core.ExecuteScriptAsync("window.awallProperties && window.awallProperties("+WebProperties.Json(batch)+")");
+   }
+  }catch(Exception ex){Write("PROPERTY "+ex.Message);}
+  finally{propsBusy=false;}
  }
- public async void Pointer(double u,double v){if(IsVideo||!Ready||disposed||paused==true||pointerBusy)return;pointerBusy=true;try{await View.CoreWebView2.ExecuteScriptAsync("window.awallPointer("+u.ToString(System.Globalization.CultureInfo.InvariantCulture)+","+v.ToString(System.Globalization.CultureInfo.InvariantCulture)+")");}catch{}finally{pointerBusy=false;}}
- // Lossless frame for the snapshot route (handed to Windows as the wallpaper). WebView2 pages only.
- public async Task<string> SnapshotPng(string path){if(mpv!=null||disposed||!Ready||View.CoreWebView2==null)throw new InvalidOperationException(Kind+" 尚未显示首帧。");using(var file=File.Create(path))await View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);return path;}
- public async Task<string> Snapshot(string path){if(mpv!=null)return await mpv.Snapshot(path);if(!Ready)throw new InvalidOperationException(Kind+" 尚未显示首帧。");using(var file=File.Create(path))await View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,file);return path;}
- public async Task<BitmapSource> CaptureFrame(){
+
+ // Deduplicated lightweight JSON message (avoids V8 re-parsing ExecuteScriptAsync strings at 20Hz).
+ public void Pointer(double u,double v){
+  if(!NeedsPointer||!Ready||disposed||paused==true||suspended||core==null)return;
+  if(Math.Abs(u-lastPtrU)<0.0005&&Math.Abs(v-lastPtrV)<0.0005)return;
+  lastPtrU=u;lastPtrV=v;
+  try{
+   string json="{\"type\":\"pointer\",\"u\":"+u.ToString("0.####",System.Globalization.CultureInfo.InvariantCulture)+",\"v\":"+v.ToString("0.####",System.Globalization.CultureInfo.InvariantCulture)+"}";
+   core.PostWebMessageAsJson(json);
+  }catch{}
+ }
+
+ public async Task<string> SnapshotPng(string path){
+  if(mpv!=null)throw new InvalidOperationException("mpv 不支持 PNG 快照。");
+  if(nativeVideo!=null)return await nativeVideo.Snapshot(path);
+  if(disposed||!Ready||core==null)throw new InvalidOperationException(Kind+" 尚未显示首帧。");
+  EnsureResumed();
+  using(var file=File.Create(path))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+  return path;
+ }
+
+ public async Task<string> Snapshot(string path){
+  if(mpv!=null)return await mpv.Snapshot(path);
+  if(nativeVideo!=null)return await nativeVideo.Snapshot(path);
+  if(disposed||!Ready||core==null)throw new InvalidOperationException(Kind+" 尚未显示首帧。");
+  EnsureResumed();
+  using(var file=File.Create(path))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,file);
+  return path;
+ }
+
+ public async Task<Bitmap> CaptureFrame(){
   if(mpv!=null)return await mpv.CaptureFrame();
-  if(disposed||!Ready)throw new InvalidOperationException(Kind+" 尚未显示首帧。");
+  if(nativeVideo!=null)return await nativeVideo.CaptureFrame();
+  if(disposed||!Ready||core==null)throw new InvalidOperationException(Kind+" 尚未显示首帧。");
+  EnsureResumed();
   using(var stream=new MemoryStream()){
-   // JPEG encodes/decodes far faster than PNG at 4K; the frame only backs the
-   // 350ms transition cover, so lossless output is unnecessary.
-   var capture=View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,stream);
-   // Disposing a controller with a pending capture can leave its COM task
-   // unresolved. Wake cancelled switching requests independently of that task.
+   var capture=core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg,stream);
    if(await Task.WhenAny(capture,closed.Task)!=capture)throw new ObjectDisposedException("ScenePlayer");
    await capture;
    if(disposed)throw new ObjectDisposedException("ScenePlayer");
-   stream.Position=0;var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();return image;
+   stream.Position=0;
+   using(var img=Image.FromStream(stream,false,false))return new Bitmap(img);
   }
  }
- public async Task SeekNearEnd(){if(mpv!=null){await mpv.SeekNearEnd();return;}if(IsWeb)return;await View.CoreWebView2.ExecuteScriptAsync("video.currentTime=Math.max(0,video.duration-0.2)");}
- public async Task<string> Stats(){if(mpv!=null)return await mpv.Stats();return View.CoreWebView2==null?"null":await View.CoreWebView2.ExecuteScriptAsync("window.awallStats && window.awallStats()");}
 
- public void Dispose(){if(disposed)return;disposed=true;Ready=false;Report=null;closed.TrySetResult(true);if(swapTcs!=null){var t=swapTcs;swapTcs=null;t.TrySetResult(false);}try{if(mpv!=null)mpv.Dispose();View.Dispose();if(pkgBuffer!=null)try{pkgBuffer.Dispose();}catch{}if(swapBuffer!=null)try{swapBuffer.Dispose();}catch{}}finally{ReleaseProfile();}}
- // Frees the profile folder once the browser process has exited, at the latest after 15 s.
- // Runs on the UI thread right after View.Dispose; the exit event is raised on this thread later, so it cannot be missed.
- void ReleaseProfile(){
-  string slot=profile;var env=environment;environment=null;
-  if(env==null){activeProfiles.Remove(slot);return;}
-  bool released=false;var dispatcher=System.Windows.Threading.Dispatcher.CurrentDispatcher;
-  var fallback=new System.Windows.Threading.DispatcherTimer(){Interval=TimeSpan.FromSeconds(15)};
-  Action release=delegate{if(released)return;released=true;fallback.Stop();activeProfiles.Remove(slot);};
-  fallback.Tick+=delegate{release();};fallback.Start();
-  try{env.BrowserProcessExited+=delegate{dispatcher.BeginInvoke(release);};}catch{release();}
+ public async Task SeekNearEnd(){
+  if(mpv!=null){await mpv.SeekNearEnd();return;}
+  if(nativeVideo!=null){await nativeVideo.SeekNearEnd();return;}
+  if(IsWeb||core==null)return;
+  EnsureResumed();
+  await core.ExecuteScriptAsync("if(isFinite(video.duration)&&video.duration>0.2)video.currentTime=Math.max(0,video.duration-0.2)");
+ }
+
+ public async Task<string> Stats(){
+  if(mpv!=null)return await mpv.Stats();
+  if(nativeVideo!=null)return await nativeVideo.Stats();
+  if(core==null)return "null";
+  EnsureResumed();
+  return await core.ExecuteScriptAsync("window.awallStats && window.awallStats()");
+ }
+
+ public void Dispose(){
+  if(disposed)return;
+  disposed=true;Ready=false;Report=null;
+  StopSuspendTimer();
+  closed.TrySetResult(true);
+  if(swapTcs!=null){var t=swapTcs;swapTcs=null;t.TrySetResult(false);}
+  lock(pkgArchives)pkgArchives.Clear();
+  try{if(mpv!=null){mpv.Dispose();mpv=null;}}catch{}
+  try{if(nativeVideo!=null){nativeVideo.Dispose();nativeVideo=null;}}catch{}
+  var ctrl=controller;controller=null;core=null;
+  if(ctrl!=null)try{ctrl.Close();}catch{}
+  var env=environment;environment=null;
+  if(envAcquired){envAcquired=false;ReleaseEnvironment(env);}
  }
 }
 }

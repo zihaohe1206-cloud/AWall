@@ -69,7 +69,8 @@ public sealed class PropertiesWindow : Window {
     Action<string> paint=delegate(string hex){try{swatch.Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));}catch{}};paint((string)v);
     text.TextChanged+=delegate{var n=p.Normalize(text.Text.Trim());if(n!=null){paint((string)n);Changed(p,n);}};
     swatch.MouseLeftButtonUp+=delegate{
-     var c=(Color)ColorConverter.ConvertFromString((string)values[p.Name]);
+     Color c=Colors.White;
+     try{c=(Color)ColorConverter.ConvertFromString((string)values[p.Name]);}catch{}
      using(var dialog=new Forms.ColorDialog(){FullOpen=true,Color=System.Drawing.Color.FromArgb(c.R,c.G,c.B)}){
       if(dialog.ShowDialog()==Forms.DialogResult.OK)text.Text=String.Format("#{0:x2}{1:x2}{2:x2}",dialog.Color.R,dialog.Color.G,dialog.Color.B);
      }
@@ -82,6 +83,9 @@ public sealed class PropertiesWindow : Window {
    Grid.SetColumn(editor,1);row.Children.Add(editor);
   }
   building=false;
+ }
+ public void UpdateTitleBar(bool dark){
+  try{var h=new WindowInteropHelper(this).Handle;if(h!=IntPtr.Zero)Theme.TitleBar(h,dark);}catch{}
  }
 }
 }

@@ -68,6 +68,8 @@ public sealed class CommandPipeServer {
  // Runs one command and returns the response line; it marshals onto the UI thread itself.
  // Returning null means the command could not run in time.
  readonly Func<string,CommandArgs,string> execute;
+ volatile bool stopped;
+ NamedPipeServerStream listeningPipe;
  CommandPipeServer(Func<string,CommandArgs,string> execute){this.execute=execute;}
  public static CommandPipeServer Start(Func<string,CommandArgs,string> execute){
   if(execute==null)throw new ArgumentNullException("execute");
@@ -75,12 +77,28 @@ public sealed class CommandPipeServer {
   new Thread(server.Listen){IsBackground=true,Name="AWall command pipe"}.Start();
   return server;
  }
+ public void Stop(){
+  stopped=true;
+  var p=listeningPipe;listeningPipe=null;
+  if(p!=null)try{p.Dispose();}catch{}
+ }
  void Listen(){
   int failures=0;
-  while(true){
+  while(!stopped){
    NamedPipeServerStream pipe=null;
-   try{pipe=Create();pipe.WaitForConnection();failures=0;}
-   catch(Exception e){if(pipe!=null)pipe.Dispose();Log("监听失败："+e.Message);if(++failures>=20){Log("连续失败，命令管道停止。");return;}Thread.Sleep(1000);continue;}
+   try{
+    pipe=Create();listeningPipe=pipe;
+    pipe.WaitForConnection();
+    listeningPipe=null;failures=0;
+   }catch(Exception e){
+    listeningPipe=null;
+    if(pipe!=null)try{pipe.Dispose();}catch{}
+    if(stopped)return;
+    Log("监听失败："+e.Message);
+    if(++failures>=20){Log("连续失败，命令管道停止。");return;}
+    Thread.Sleep(1000);continue;
+   }
+   if(stopped){try{pipe.Dispose();}catch{}return;}
    var connected=pipe;ThreadPool.QueueUserWorkItem(delegate{Serve(connected);});
   }
  }
@@ -94,8 +112,11 @@ public sealed class CommandPipeServer {
   using(pipe){
    try{
     string response;
+    // Guard against stalled clients that connect without sending a newline.
+    using(var readTimeout=new Timer(delegate{try{pipe.Dispose();}catch{}},null,10000,Timeout.Infinite))
     using(var reader=new StreamReader(pipe,CommandPipe.Encoding,false,4096,true)){
      string line=CommandPipe.ReadLine(reader,CommandPipe.MaxRequestChars);
+     readTimeout.Change(Timeout.Infinite,Timeout.Infinite);
      string command,error;CommandArgs args;
      if(line==null)response=CommandPipe.Failure("请求为空或超过 "+CommandPipe.MaxRequestChars+" 个字符。");
      else if(!CommandPipe.TryParseRequest(line,out command,out args,out error))response=CommandPipe.Failure(error);
@@ -103,11 +124,16 @@ public sealed class CommandPipeServer {
     }
     var bytes=CommandPipe.Encoding.GetBytes(response+"\n");
     pipe.Write(bytes,0,bytes.Length);pipe.Flush();pipe.WaitForPipeDrain();
-   }catch(Exception e){Log("处理请求失败："+e.Message);}
+   }catch(Exception e){if(!stopped)Log("处理请求失败："+e.Message);}
   }
  }
  static void Log(string message){
-  try{Directory.CreateDirectory(AppPaths.Data);File.AppendAllText(Path.Combine(AppPaths.Data,"command-pipe.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine);}catch{}
+  try{
+   Directory.CreateDirectory(AppPaths.Data);
+   string path=Path.Combine(AppPaths.Data,"command-pipe.log");
+   if(File.Exists(path)&&new FileInfo(path).Length>512*1024)File.WriteAllText(path,"");
+   File.AppendAllText(path,DateTime.Now.ToString("s")+" "+message+Environment.NewLine);
+  }catch{}
  }
 }
 
@@ -118,13 +144,15 @@ public static class CommandClient {
   try{
    using(var pipe=new NamedPipeClientStream(".",CommandPipe.Name,PipeDirection.InOut)){
     try{pipe.Connect(connectTimeoutMs);}catch(TimeoutException){error="AWall 没有在运行（或版本太旧，不支持命令）。";return null;}
-    var request=CommandPipe.Encoding.GetBytes(CommandPipe.Request(command,args)+"\n");
-    pipe.Write(request,0,request.Length);pipe.Flush();
-    using(var reader=new StreamReader(pipe,CommandPipe.Encoding)){
-     string line=reader.ReadLine();
-     var response=line==null?null:CommandPipe.ParseResponse(line);
-     if(response==null){error="AWall 没有返回结果。";return null;}
-     return response;
+    using(var ioTimeout=new Timer(delegate{try{pipe.Dispose();}catch{}},null,35000,Timeout.Infinite)){
+     var request=CommandPipe.Encoding.GetBytes(CommandPipe.Request(command,args)+"\n");
+     pipe.Write(request,0,request.Length);pipe.Flush();
+     using(var reader=new StreamReader(pipe,CommandPipe.Encoding)){
+      string line=CommandPipe.ReadLine(reader,4*1024*1024);
+      var response=line==null?null:CommandPipe.ParseResponse(line);
+      if(response==null){error="AWall 没有返回结果。";return null;}
+      return response;
+     }
     }
    }
   }catch(Exception e){error="无法连接 AWall："+e.Message;return null;}
@@ -152,6 +180,7 @@ public static class CommandLine {
   bool json=false;string name=null;var args=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(var token in tokens??new string[0]){
    if(String.IsNullOrEmpty(token))continue;
+   if(token=="-h"||token=="--help"||token=="/?"){output.WriteLine(Usage);return ExitOk;}
    if(token=="--json"){json=true;continue;}
    // Git Bash / mintty and other UTF-8 terminals: the default console code page (GBK on Chinese Windows) shows as mojibake there.
    if(token=="--utf8"){var utf8=new UTF8Encoding(false);output=new StreamWriter(Console.OpenStandardOutput(),utf8){AutoFlush=true};errors=new StreamWriter(Console.OpenStandardError(),utf8){AutoFlush=true};continue;}

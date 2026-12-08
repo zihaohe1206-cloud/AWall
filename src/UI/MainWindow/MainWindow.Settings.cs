@@ -20,20 +20,23 @@ using Forms = System.Windows.Forms;
 namespace AWall {
 // Settings: MP4 backend, theme, autostart, settings.ini access (AppSettings).
 public partial class MainWindow {
- // ---- MP4 backend (settings.ini videoBackend=builtin|mpv; --video-backend=... overrides for tests)
+ // ---- MP4 backend (settings.ini videoBackend=builtin|webview2|mpv; --video-backend=... overrides for tests)
  void LoadVideoBackend(){
   string value=LoadSetting("videoBackend");
   var arg=Environment.GetCommandLineArgs().FirstOrDefault(x=>x.StartsWith("--video-backend="));if(arg!=null)value=arg.Substring(16);
-  ScenePlayer.VideoBackend=value=="mpv"?"mpv":"builtin";
+  ScenePlayer.VideoBackend=value=="mpv"?"mpv":value=="webview2"?"webview2":"builtin";
  }
  // What new MP4 players actually use: mpv only when chosen and its files are present.
  static bool MpvActive {get {return ScenePlayer.VideoBackend=="mpv"&&ScenePlayer.MpvAvailable;}}
  void CycleVideoBackend(){
-  if(ScenePlayer.VideoBackend!="mpv"&&!ScenePlayer.MpvAvailable){SetStatus("没有找到 "+ScenePlayer.MpvPath+"。需要 mpv 时用 build.ps1 -WithMpv 构建；内置播放器不需要它。");return;}
-  ScenePlayer.VideoBackend=ScenePlayer.VideoBackend=="mpv"?"builtin":"mpv";SaveSetting("videoBackend",ScenePlayer.VideoBackend);UpdateSettingsUi();
+  if(ScenePlayer.VideoBackend=="builtin")ScenePlayer.VideoBackend="webview2";
+  else if(ScenePlayer.VideoBackend=="webview2"&&ScenePlayer.MpvAvailable)ScenePlayer.VideoBackend="mpv";
+  else ScenePlayer.VideoBackend="builtin";
+  SaveSetting("videoBackend",ScenePlayer.VideoBackend);UpdateSettingsUi();
   var selected=library.SelectedItem as Item;if(selected!=null)ShowDetail(selected);
-  if(!wallpaper.Loading&&wallpaper.HasVideo){SetStatus("正在用"+(MpvActive?" mpv ":"内置播放器")+"重新加载 MP4…");ReloadVideos();}
-  else SetStatus("MP4 播放器已切换为"+(MpvActive?" mpv":"内置播放器（WebView2）")+"，下次播放 MP4 时生效。");
+  string label=MpvActive?"mpv":ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解";
+  if(!wallpaper.Loading&&wallpaper.HasVideo){SetStatus("正在用 "+label+" 重新加载 MP4…");ReloadVideos();}
+  else SetStatus("MP4 播放器已切换为 "+label+"，下次播放 MP4 时生效。");
  }
  async void ReloadVideos(){try{await wallpaper.ReloadAsync();}catch(Exception e){SetStatus(e.Message);}}
  void UpdateSettingsUi(){
@@ -42,12 +45,12 @@ public partial class MainWindow {
   if(overlaySwitch!=null)overlaySwitch.IsChecked=overlayOn;
   SetButtonText(rotationIntervalButton,"每 "+WallpaperService.RotationLabel(wallpaper.RotationMinutes)+"换一张");
   SetButtonText(rotationOrderButton,wallpaper.RotationRandom?"随机顺序":"按顺序");
-  SetButtonText(videoBackendButton,"MP4："+(ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用内置）"):"内置播放器"));
+  SetButtonText(videoBackendButton,"MP4："+(ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用原生）"):ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解"));
   if(overlay!=null)SetButtonText(overlayMinutesButton,"闲置 "+IdleOverlay.Label(overlay.Minutes)+"后遮罩");
   if(rotationIntervalButton!=null)rotationIntervalButton.IsEnabled=rotationOn;
   if(rotationOrderButton!=null)rotationOrderButton.IsEnabled=rotationOn;
   if(overlayMinutesButton!=null){overlayMinutesButton.IsEnabled=overlayOn;overlayMinutesButton.ToolTip="开启“桌面锁屏遮罩”后，电脑闲置达到设定时间会自动用当前壁纸全屏盖住屏幕，动鼠标或按键退出。";}
-  if(videoBackendButton!=null)videoBackendButton.ToolTip="内置播放器使用 Windows 自带的 WebView2，不需要额外文件；mpv 需要用 build.ps1 -WithMpv 构建（约 120 MB）。";
+  if(videoBackendButton!=null)videoBackendButton.ToolTip="默认使用 Windows 原生 Media Foundation 硬件解码（零子进程、极低内存；不支持的编码自动回退 WebView2）；可切换 WebView2 或 mpv。";
   if(settingsHint!=null)settingsHint.Text=(rotationOn?"轮播"+(listCount==0?"整个素材库":"列表中的 "+listCount+" 项")+"，暂停、锁屏或被全屏窗口遮挡时不切换。":"把素材“加入轮播”后打开“轮播”；列表为空时轮播整个素材库。")+"关闭窗口后驻留托盘。";
  }
  // ---- Start with Windows (registry details in Platform/Autostart.cs)
@@ -80,6 +83,7 @@ public partial class MainWindow {
  void ApplyTheme(){
   darkNow=ResolveDark();Resources.MergedDictionaries[0]=Theme.Palette(darkNow);
   Theme.TitleBar(windowHandle,darkNow);ApplyMenuTheme();UpdateThemeButton();
+  if(propsWindow!=null)propsWindow.UpdateTitleBar(darkNow);
  }
  void UpdateThemeButton(){
   if(themeGlyph==null)return;

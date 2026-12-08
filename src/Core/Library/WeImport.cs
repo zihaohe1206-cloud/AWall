@@ -121,7 +121,13 @@ public static class WeLibrary {
     var j = new JavaScriptSerializer() { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(File.ReadAllText(pj));
     Func<string, string> get = k => j.ContainsKey(k) && j[k] != null ? Convert.ToString(j[k]) : "";
     string type = get("type").ToLowerInvariant(); if (type == "") type = "scene";
-    string entry = get("file") == "" ? "" : Path.Combine(dir, get("file"));
+    string rawEntry = get("file");
+    string entry = "";
+    if (rawEntry != "") {
+     string candidate = Path.GetFullPath(Path.Combine(dir, rawEntry));
+     string dirPrefix = dir.EndsWith(Path.DirectorySeparatorChar.ToString()) ? dir : dir + Path.DirectorySeparatorChar;
+     if (candidate.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) entry = candidate;
+    }
     string file = null;
     if (type == "video" && entry.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) && File.Exists(entry)) file = entry;
     else if (type == "scene") {
@@ -196,12 +202,19 @@ public static class WeLibrary {
    string ext = c.Type == "video" ? ".mp4" : ".pkg";
    string name = CleanName(c.Title, c.Id);
    if (File.Exists(Path.Combine(folder, name + ext))) name = name + " (" + c.Id + ")";
+   string baseName = name;
+   for (int n = 2; File.Exists(Path.Combine(folder, name + ext)); n++) name = baseName + " (" + n + ")";
    string target = Path.Combine(folder, name + ext);
    progress("正在导入 " + (done + 1) + "/" + items.Count + "：" + name);
    string part = target + ".part";
-   File.Copy(c.File, part, true);
-   if (File.Exists(target)) File.Delete(target);
-   File.Move(part, target);
+   try {
+    File.Copy(c.File, part, true);
+    if (File.Exists(target)) File.Delete(target);
+    File.Move(part, target);
+   } catch {
+    try { if (File.Exists(part)) File.Delete(part); } catch { }
+    throw;
+   }
    File.Copy(c.ProjectJson, Path.Combine(folder, name + ".json"), true);
    if (File.Exists(c.Preview)) File.Copy(c.Preview, Path.Combine(folder, name + Path.GetExtension(c.Preview).ToLowerInvariant()), true);
    done++;

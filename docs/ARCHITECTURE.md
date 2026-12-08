@@ -10,12 +10,17 @@ AWall 是 Windows 轻量动态桌面壁纸工具，聚焦壁纸播放与管理�
 |---|---|---|
 | 图片（`library/wallpapers/image/`，jpg / jpeg / png / bmp） | `SystemWallpaper`：通过 `IDesktopWallpaper` 设成 Windows 系统壁纸，AWall 不参与渲染 | ≈ 0 |
 | HTML，`<head>` 写 `<meta name="awall-present" content="interval=300">` 或 `content="static"` | `SnapshotToSystemWallpaper`：离屏渲染 PNG 设为系统壁纸并释放渲染器（最短间隔 60 秒） | 仅更新时 |
-| 其他 HTML、MP4、PKG | `LiveWindow`：WorkerW 下的桌面窗口 + 暂停 / 降帧策略 | 持续占用 |
+| 其他 HTML、MP4、PKG | `LiveWindow`：WorkerW 下的纯 Win32 桌面窗口 + 暂停 / 遮挡挂起 / 降帧策略 | 持续占用 |
 
 规则：
-- **每块屏单独选档**：实时屏走播放器流程，静态 / 快照屏由 Windows 绘制；切换时统一盖上过渡遮罩（`TransitionCover`），全部就绪后淡出，任一屏失败则整体回滚。
+- **每块屏单独选档**：实时屏走播放器流程，静态 / 快照屏由 Windows 绘制；切换时统一盖上纯 Win32 分层过渡遮罩（`TransitionCover`），全部就绪后淡出，任一屏失败则整体回滚。
 - **快照**：离屏播放器按显示器像素大小渲染，截 PNG 存到 `%LOCALAPPDATA%\AWall\snapshots\`（每屏只保留当前一张），暂停、锁屏、全屏遮挡或锁屏遮罩显示时不刷新。
-- 所有屏都是静态档时不预启动 PKG 待命播放器，AWall 不留任何浏览器进程。
+- **零常驻待命浏览器**：不再在后台预启动空闲 PKG Standby 浏览器进程树；空闲、静态图与原生 MP4 场景均保持 0 个 `msedgewebview2` 进程。
+- **原生低开销渲染管线**：
+  - **主进程瘦身**：启用 Per-Monitor V2 DPI 感知，管理界面 WPF 采用 `RenderMode.SoftwareOnly`，避免在主进程加载 150–350 MB 独立显卡 D3D9 驱动堆；隐藏到托盘后释放预览图与缩略图缓存并修剪工作集。
+  - **纯 Win32 宿主**：`Player`（`NativeHostWindow`）、`TransitionCover` 与 `IdleOverlay` 均采用纯 Win32 窗口（物理像素精确布局，无 WPF 全屏 MIL 渲染目标与 DPI 过分配）。
+  - **MP4 默认原生硬解**：`MfVideoPlayer` 通过 Windows 原生 Media Foundation (`IMFMediaEngine`) + 共享 `ID3D11Device` / DXGI SwapChain 直接硬解呈递（0 额外进程、0 外部体积），遇缺少系统解码器的编码自动回退 WebView2，全部 MP4 停止后延迟回收 D3D11 设备。
+  - **WebView2 共享环境 + PKG 按需流式读取**：多屏与切换共享单一精简 `CoreWebView2Environment`（共用 Browser / GPU / Network 进程），启用 `MemoryUsageTargetLevel.Low`、`IsMuted = true` 与遮挡后延迟 `TrySuspendAsync()`；PKG 通过 `PkgArchive` 头部索引按需流式读取（通过 `pkg.awall.local` 路由）并关闭整包 `SharedBuffer` / `sceneCache` 常驻，后处理 FBO 按画布 1:1 封顶（`postProcessing: "medium"`）。
 
 ## 2. 桌面锁屏遮罩（`Features/Wallpaper/IdleOverlay.cs`）
 
@@ -44,10 +49,10 @@ App ──► UI ──► Features ──► Render / Platform ──► Core
 | 层 | 目录 | 负责 | 不允许 |
 |---|---|---|---|
 | App | `src/App` | 进程入口、单实例、路径、对外命令入口（`Program`、`AppPaths`、`CommandPipe`、`AWall.manifest`）；`src/Cli` 是单独编译的 `AWallCmd.exe` 入口 | 业务逻辑 |
-| Core | `src/Core` | 纯数据与规则：素材模型与扫描（`Item`、`LibraryScanner`、`WeImport`）、设置（`AppSettings`）、布局模型（`SavedLayout`）、命令总线（`CommandBus`） | 引用 UI、Render、Platform；调用 Windows 窗口 API |
+| Core | `src/Core` | 纯数据与规则：素材模型与扫描（`Item`、`LibraryScanner`、`WeImport`）、设置（`AppSettings`）、布局模型（`SavedLayout`）、命令总线（`CommandBus`）、安全轮转日志（`AppLog`） | 引用 UI、Render、Platform；调用 Windows 窗口 API |
 | Platform | `src/Platform` | Windows 相关能力：桌面宿主挂载（`DesktopHost`）、图标显隐（`DesktopIcons`）、Win32 声明（`Native`）、系统壁纸（`SystemWallpaper`）、开机启动（`Autostart`）、锁屏（`LockScreen` + `Set-LockImage.ps1`）、系统静态背景截图（`StartupBackdrop`）、旧版任务栏与右键菜单清理（`Taskbar`、`ExplorerMenu`） | 引用 UI |
-| Render | `src/Render` | 产生像素：WebView2 场景宿主（`ScenePlayer` + `scene/`）、mpv（`MpvPlayer`）、桌面播放窗口（`Player`）、切换遮罩（`TransitionCover`）、CDN 缓存（`WebCdn`） | 引用 UI |
-| Features | `src/Features/Wallpaper` | 壁纸播放控制器（`WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、预热播放器、暂停规则、桌面恢复、轮播、静态/快照呈现、布局保存）、闲置锁屏遮罩（`IdleOverlay`）、HTML 参数与呈现声明（`WebProperties`、`WebPresent`） | 引用 UI |
+| Render | `src/Render` | 产生像素：纯 Win32 宿主（`NativeHostWindow`）、原生硬解视频（`MfVideoPlayer`）、PKG 按需流式索引（`PkgArchive`）、WebView2 场景宿主（`ScenePlayer` + `scene/`）、mpv（`MpvPlayer`）、桌面播放窗口（`Player`）、纯 Win32 分层切换遮罩（`TransitionCover`）、CDN 缓存（`WebCdn`） | 引用 UI |
+| Features | `src/Features/Wallpaper` | 壁纸播放控制器（`WallpaperService`：每屏计划、切换遮罩与回滚、PKG 同页切换、按屏暂停与遮挡挂起规则、电源/会话恢复、按需指针转发、轮播、静态/快照呈现、布局保存）、闲置锁屏遮罩（`IdleOverlay`）、HTML 参数与呈现声明（`WebProperties`、`WebPresent`） | 引用 UI |
 | UI | `src/UI` | 展示和转发：主窗口（按关注点拆成 partial）、托盘、主题、参数窗口、导入窗口 | 自己实现业务规则；绕过命令表 |
 | Diagnostics | `src/Diagnostics` | 自检和性能测量（`PerfProbe`、`MainWindow.SelfTest`） | 被正式功能依赖 |
 

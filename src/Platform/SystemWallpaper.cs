@@ -40,7 +40,7 @@ public static class SystemWallpaper {
   if(String.IsNullOrEmpty(image)||!File.Exists(image))throw new FileNotFoundException("图片不存在",image);
   var wallpaper=(IDesktopWallpaper)new DesktopWallpaperClass();
   try{
-   wallpaper.SetPosition(position);
+   try{if(wallpaper.GetPosition()!=position)wallpaper.SetPosition(position);}catch{wallpaper.SetPosition(position);}
    if(screen==null){wallpaper.SetWallpaper(null,Path.GetFullPath(image));return;}
    string id=MonitorId(wallpaper,screen);if(id==null)throw new InvalidOperationException("找不到显示器："+screen.DeviceName);
    wallpaper.SetWallpaper(id,Path.GetFullPath(image));
@@ -56,12 +56,17 @@ public static class SystemWallpaper {
  static string MonitorId(IDesktopWallpaper wallpaper,Forms.Screen screen){
   if(screen==null)return null;
   uint count=wallpaper.GetMonitorDevicePathCount();var b=screen.Bounds;
+  string bestId=null;long bestDist=long.MaxValue;
+  int cx=b.Left+b.Width/2,cy=b.Top+b.Height/2;
   for(uint i=0;i<count;i++){
    string id;NativeRect r;
    try{id=wallpaper.GetMonitorDevicePathAt(i);if(String.IsNullOrEmpty(id))continue;r=wallpaper.GetMonitorRECT(id);}catch{continue;}// detached monitors throw
    if(r.Left==b.Left&&r.Top==b.Top&&r.Right==b.Right&&r.Bottom==b.Bottom)return id;
+   int rcx=(r.Left+r.Right)/2,rcy=(r.Top+r.Bottom)/2;
+   long dx=rcx-cx,dy=rcy-cy,dist=dx*dx+dy*dy;
+   if(dist<bestDist){bestDist=dist;bestId=id;}
   }
-  return null;
+  return bestId;
  }
 }
 }

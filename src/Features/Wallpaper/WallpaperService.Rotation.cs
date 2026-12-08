@@ -24,7 +24,14 @@ public partial class WallpaperService {
   int minutes;if(int.TryParse(AppSettings.Get("rotationMinutes"),out minutes)&&minutes>0)rotationMinutes=minutes;
   try{if(File.Exists(RotationPath))rotationList=new JavaScriptSerializer().Deserialize<List<string>>(File.ReadAllText(RotationPath))??new List<string>();}catch{rotationList=new List<string>();}
  }
- void SaveRotationList(){try{File.WriteAllText(RotationPath,new JavaScriptSerializer().Serialize(rotationList));}catch(Exception e){Say("保存轮播列表失败："+e.Message);}}
+ void SaveRotationList(){
+  try{
+   Directory.CreateDirectory(data);
+   string temp=RotationPath+".tmp";
+   File.WriteAllText(temp,new JavaScriptSerializer().Serialize(rotationList));
+   if(File.Exists(RotationPath))File.Replace(temp,RotationPath,null);else File.Move(temp,RotationPath);
+  }catch(Exception e){Say("保存轮播列表失败："+e.Message);}
+ }
  public bool InRotation(Item item){return item!=null&&rotationList.Any(x=>String.Equals(x,item.File,StringComparison.OrdinalIgnoreCase));}
  public void ToggleRotationItem(Item item){
   if(item==null)return;

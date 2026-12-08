@@ -45,10 +45,19 @@ public sealed class WebPresent {
    if(String.IsNullOrEmpty(file)||!File.Exists(file))return result;
    var stamp=File.GetLastWriteTimeUtc(file);Tuple<DateTime,WebPresent> hit;
    lock(cache){if(cache.TryGetValue(file,out hit)&&hit.Item1==stamp)return hit.Item2;}
-   result=Parse(File.ReadAllText(file));
+   result=Parse(ReadHead(file));
    lock(cache){cache[file]=Tuple.Create(stamp,result);}
   }catch{}
   return result;
+ }
+ // <meta name="awall-present"> lives in <head>; avoid reading multi-MB embedded HTML into RAM.
+ static string ReadHead(string file){
+  using(var fs=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+  using(var reader=new StreamReader(fs,System.Text.Encoding.UTF8,true,4096)){
+   var buf=new char[16384];
+   int n=reader.ReadBlock(buf,0,buf.Length);
+   return new string(buf,0,n);
+  }
  }
  public static WebPresent Parse(string html){
   var result=new WebPresent();
