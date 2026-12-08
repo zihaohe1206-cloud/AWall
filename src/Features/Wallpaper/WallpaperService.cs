@@ -37,7 +37,7 @@ public partial class WallpaperService {
 
  // ---- Playback state
  List<Player> players=new List<Player>(),previousPlayers=new List<Player>();
- bool transitioning,fading,previousManualPause,swapping,manualPause,locked,coveredNow,exiting,recoveryBusy,pauseWhenCovered=true;
+ bool transitioning,fading,previousManualPause,swapping,manualPause,locked,coveredNow,overlayActive,exiting,recoveryBusy,pauseWhenCovered=true;
  DispatcherTimer transitionTimer,fadeTimer,timer,pointerTimer;
  List<TransitionCover> covers=new List<TransitionCover>();
  int transitionVersion,recoveryAttempts;
@@ -62,6 +62,8 @@ public partial class WallpaperService {
  public bool HasPlayers {get {return players.Count>0;}}
  public bool HasVideo {get {return players.Any(p=>p.Item!=null&&p.Item.Type=="video");}}
  public bool PauseWhenCovered {get {return pauseWhenCovered;}}
+ public bool OverlayActive {get {return overlayActive;}}
+ public void SetOverlayActive(bool value){if(overlayActive==value)return;overlayActive=value;Tick();}
 
  // ---- For the self-tests (Diagnostics)
  internal List<Player> Players {get {return players;}}
@@ -86,7 +88,7 @@ public partial class WallpaperService {
  public void StopTimers(){if(timer!=null)timer.Stop();if(pointerTimer!=null)pointerTimer.Stop();}
  // App exit: keep the saved layout for the next start, close every window.
  public void Shutdown(){
-  exiting=true;if(hub!=null)hub.StopAll();StopTimers();SystemEvents.SessionSwitch-=SessionChanged;SystemEvents.DisplaySettingsChanged-=DisplayChanged;
+  exiting=true;StopTimers();SystemEvents.SessionSwitch-=SessionChanged;SystemEvents.DisplaySettingsChanged-=DisplayChanged;
   SaveLayout();StopPlayback(false);CloseStandbys();
  }
  void ForwardPointer(){
@@ -329,9 +331,9 @@ public partial class WallpaperService {
  internal void Tick(){Tick(ForegroundCoversDesktop());}
  internal void Tick(bool covered){try{
   if(!transitioning&&(players.Any(p=>!Native.IsWindow(p.Handle))||(recoveryPlan!=null&&players.Count==0&&recoveryAttempts<5&&DateTime.UtcNow>=nextRecovery))){RebuildDesktop();return;}
-  foreach(var p in previousPlayers.Concat(players).Where(p=>Native.IsWindow(p.Handle))){if(p.ParentHandle!=IntPtr.Zero&&!DesktopHost.IsHealthy(p.ParentHandle))p.Attach();if(p.Ready){p.Pause((transitioning&&covers.Count>0&&previousPlayers.Contains(p))||manualPause||locked||covered);}}
+  foreach(var p in previousPlayers.Concat(players).Where(p=>Native.IsWindow(p.Handle))){if(p.ParentHandle!=IntPtr.Zero&&!DesktopHost.IsHealthy(p.ParentHandle))p.Attach();if(p.Ready){p.Pause((transitioning&&covers.Count>0&&previousPlayers.Contains(p))||manualPause||locked||covered||overlayActive);}}
   foreach(var cover in covers){if(!DesktopHost.IsHealthy(cover.ParentHandle))cover.Attach();cover.Raise();}
-  coveredNow=covered;UpdateDemand(manualPause||locked||covered);
+  coveredNow=covered;
   Notify();
  }catch(Exception e){Say("桌面恢复失败："+e.Message);}}
  // Explorer restarted (TaskbarCreated): re-mount every display.

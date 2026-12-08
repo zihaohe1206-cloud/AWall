@@ -29,18 +29,17 @@ public partial class MainWindow : Window {
  CheckBox pauseCovered=new CheckBox(){Content="全屏应用时暂停",IsChecked=true};
  List<Item> items=new List<Item>();
  Forms.NotifyIcon tray; bool exiting; bool testMode;
- readonly bool openShelfOnStart;
  string data=AppPaths.Data;
  // Wallpaper root: <project>\library\wallpapers; shared assets stay in library\we-assets.
  string root=AppPaths.DefaultWallpaperRoot;
  // Target of "设为动态桌面": null = every display, otherwise a Screen.DeviceName.
  string applyTarget; WrapPanel targetPanel; TextBlock applyLabel;
- CheckBox autostartSwitch=new CheckBox(){Content="开机自动启动"},rotationSwitch=new CheckBox(){Content="轮播"};
- Button rotationItemButton,rotationIntervalButton,rotationOrderButton,videoBackendButton; TextBlock settingsHint; Forms.ToolStripMenuItem trayNext;
+ CheckBox autostartSwitch=new CheckBox(){Content="开机自动启动"},rotationSwitch=new CheckBox(){Content="轮播"},overlaySwitch=new CheckBox(){Content="桌面锁屏遮罩"};
+ Button rotationItemButton,rotationIntervalButton,rotationOrderButton,videoBackendButton,overlayMinutesButton; TextBlock settingsHint; Forms.ToolStripMenuItem trayNext;
+ IdleOverlay overlay;
  bool started,autostartLaunch;
- public MainWindow(bool test,bool autostart=false,bool openShelf=false) {
-  openShelfOnStart=openShelf;
-  testMode=test; autostartLaunch=autostart&&!test; Directory.CreateDirectory(data); HookWallpaper(); RegisterCommands(); LoadLibraryRoot(); wallpaper.LibraryRoot=root; LoadVideoBackend(); wallpaper.LoadSettings(); Title="AWall · 轻量动态壁纸"; Width=1080; Height=760; MinWidth=880; MinHeight=640; WindowStartupLocation=WindowStartupLocation.CenterScreen;
+ public MainWindow(bool test,bool autostart=false) {
+  testMode=test; autostartLaunch=autostart&&!test; Directory.CreateDirectory(data); HookWallpaper(); overlay=new IdleOverlay(wallpaper); overlay.TestMode=test; overlay.LoadSettings(); overlay.Status+=SetStatus; overlay.Changed+=UpdateSettingsUi; RegisterCommands(); LoadLibraryRoot(); wallpaper.LibraryRoot=root; LoadVideoBackend(); wallpaper.LoadSettings(); Title="AWall · 轻量动态壁纸"; Width=1080; Height=760; MinWidth=880; MinHeight=640; WindowStartupLocation=WindowStartupLocation.CenterScreen;
   string themeError;var styles=Theme.Load(out themeError);themeMode=LoadThemeMode();darkNow=ResolveDark();
   var resources=new ResourceDictionary();resources.MergedDictionaries.Add(Theme.Palette(darkNow));resources.MergedDictionaries.Add(styles);Resources=resources;
   SetResourceReference(BackgroundProperty,"Bg"); SetResourceReference(ForegroundProperty,"Text"); FontFamily=new FontFamily("Microsoft YaHei UI, Segoe UI"); FontSize=13; UseLayoutRounding=true; SnapsToDevicePixels=true;
@@ -101,14 +100,14 @@ public partial class MainWindow : Window {
   AddButton(manage,"\uE710","导入本地文件",Import,"SoftButton"); AddButton(manage,"\uE72C","重新扫描",delegate{Run("library.scan");},"SoftButton"); AddButton(manage,"\uE896","从 Wallpaper Engine 导入",ImportFromWe,"SoftButton");
   var settings=new StackPanel(){Margin=new Thickness(2,12,2,0)}; Grid.SetRow(settings,4); right.Children.Add(settings);
   var switches=new WrapPanel(); settings.Children.Add(switches);
-  foreach(var sw in new[]{pauseCovered,autostartSwitch,rotationSwitch}){sw.Style=TryFindResource("Switch") as Style; sw.Margin=new Thickness(0,0,22,8); switches.Children.Add(sw);}
+  foreach(var sw in new[]{pauseCovered,autostartSwitch,rotationSwitch,overlaySwitch}){sw.Style=TryFindResource("Switch") as Style; sw.Margin=new Thickness(0,0,22,8); switches.Children.Add(sw);}
   pauseCovered.Click+=delegate{wallpaper.SetPauseWhenCovered(pauseCovered.IsChecked==true);};
   autostartSwitch.IsChecked=Autostart.Enabled; autostartSwitch.Click+=delegate{SetAutostart(autostartSwitch.IsChecked==true);};
   rotationSwitch.IsChecked=wallpaper.RotationOn; rotationSwitch.Click+=delegate{wallpaper.SetRotation(rotationSwitch.IsChecked==true);};
+  overlaySwitch.IsChecked=overlay.Enabled; overlaySwitch.Click+=delegate{overlay.SetEnabled(overlaySwitch.IsChecked==true);};
   var options=new WrapPanel(); settings.Children.Add(options);
   rotationIntervalButton=SmallButton(options,"\uE916",wallpaper.CycleRotationInterval); rotationOrderButton=SmallButton(options,"\uE8B1",wallpaper.ToggleRotationOrder); videoBackendButton=SmallButton(options,"\uE714",CycleVideoBackend);
-  SetButtonText(SmallButton(options,"\uE765",ConfigureReveal),"揭开快捷键");
-  SetButtonText(SmallButton(options,"\uE771",OpenDesktopSettings),"桌面设置");
+  overlayMinutesButton=SmallButton(options,"\uE72E",overlay.CycleMinutes);
   settingsHint=Fg(new TextBlock(){TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,2,0,0)},"Faint"); settings.Children.Add(settingsHint);
   BuildTargets(); UpdateSettingsUi();
   // Status line.
@@ -121,7 +120,7 @@ public partial class MainWindow : Window {
   // A second launch (desktop icon, Start menu) signals this event instead of showing a message box.
   if(!test&&Program.ShowSignal!=null)System.Threading.ThreadPool.RegisterWaitForSingleObject(Program.ShowSignal,delegate{Dispatcher.BeginInvoke(new Action(ShowMain));},null,-1,false);
   SystemEvents.UserPreferenceChanged+=PreferenceChanged;
-  wallpaper.Start();
+  wallpaper.Start(); overlay.Start();
   if(themeError!=null)SetStatus("界面样式加载失败，已使用默认样式："+themeError);
   Scan(); Loaded+=delegate{Startup();};
   UpdateNowPlaying();
@@ -130,12 +129,10 @@ public partial class MainWindow : Window {
  // later from the tray, and its Loaded must not restore a second time).
  void Startup(){
   if(started)return;started=true;
-  if(testMode){Hide();var a=Environment.GetCommandLineArgs();int at=Array.IndexOf(a,"--test-file");if(at>=0&&at+1<a.Length){string f=Path.GetFullPath(a[at+1]);items=new List<Item>{new Item(){Title=Path.GetFileName(f),Type=Item.TypeOf(f),File=f,Preview=""}};Bind();library.SelectedIndex=0;}if(a.Contains("--test-shelf"))TestShelf();else if(a.Contains("--test-data"))TestData();else if(a.Contains("--test-blocks"))TestBlocks();else if(a.Contains("--test-fences"))TestFences();else if(a.Contains("--test-desktop"))TestDesktop();else if(a.Contains("--test-transitions"))TestTransitions();else if(a.Contains("--test-library"))TestLibrary();else RunTest();return;}
+  if(testMode){Hide();var a=Environment.GetCommandLineArgs();int at=Array.IndexOf(a,"--test-file");if(at>=0&&at+1<a.Length){string f=Path.GetFullPath(a[at+1]);items=new List<Item>{new Item(){Title=Path.GetFileName(f),Type=Item.TypeOf(f),File=f,Preview=""}};Bind();library.SelectedIndex=0;}if(a.Contains("--test-transitions"))TestTransitions();else if(a.Contains("--test-library"))TestLibrary();else RunTest();return;}
   if(DesktopIcons.RecoverAfterCrash())SetStatus("上次 AWall 隐藏桌面图标后异常退出，已恢复桌面图标。");
   if(Taskbar.RecoverAfterCrash())SetStatus("已恢复旧版 AWall 隐藏的任务栏。");
-  StartFences();
-  try{ShelfShortcut.Ensure();}catch(Exception e){SetStatus("收纳快捷方式创建失败："+e.Message);}
-  if(openShelfOnStart)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal,new Action(delegate{Run("shelf.open");}));
+  ExplorerMenu.Cleanup();
   RepairAutostart();wallpaper.ResetRotationClock();
   if(autostartLaunch)RestoreAfterLogin();else RestoreLayout();
  }
@@ -259,6 +256,6 @@ public partial class MainWindow : Window {
   if(tray!=null)tray.Text=Shorten("AWall · "+text,63);
  }
  void SetStatus(string s){status.Text=s;status.ToolTip=s;UpdateNowPlaying();System.IO.File.AppendAllText(Path.Combine(data,"AWall.log"),DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}
- void Exit(){exiting=true;StopFrontend();if(scenes!=null)scenes.Stop();if(reveal!=null)reveal.Dispose();fences.Stop();shelf.Stop();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
+ void Exit(){exiting=true;if(overlay!=null)overlay.Dispose();DesktopIcons.Restore();wallpaper.Shutdown();SystemEvents.UserPreferenceChanged-=PreferenceChanged;tray.Dispose();Application.Current.Shutdown();}
 }
 }

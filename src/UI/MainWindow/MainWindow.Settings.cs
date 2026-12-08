@@ -38,11 +38,15 @@ public partial class MainWindow {
  async void ReloadVideos(){try{await wallpaper.ReloadAsync();}catch(Exception e){SetStatus(e.Message);}}
  void UpdateSettingsUi(){
   bool rotationOn=wallpaper.RotationOn;int listCount=wallpaper.RotationListCount;
+  bool overlayOn=overlay!=null&&overlay.Enabled;
+  if(overlaySwitch!=null)overlaySwitch.IsChecked=overlayOn;
   SetButtonText(rotationIntervalButton,"每 "+WallpaperService.RotationLabel(wallpaper.RotationMinutes)+"换一张");
   SetButtonText(rotationOrderButton,wallpaper.RotationRandom?"随机顺序":"按顺序");
   SetButtonText(videoBackendButton,"MP4："+(ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用内置）"):"内置播放器"));
+  if(overlay!=null)SetButtonText(overlayMinutesButton,"闲置 "+IdleOverlay.Label(overlay.Minutes)+"后遮罩");
   if(rotationIntervalButton!=null)rotationIntervalButton.IsEnabled=rotationOn;
   if(rotationOrderButton!=null)rotationOrderButton.IsEnabled=rotationOn;
+  if(overlayMinutesButton!=null){overlayMinutesButton.IsEnabled=overlayOn;overlayMinutesButton.ToolTip="开启“桌面锁屏遮罩”后，电脑闲置达到设定时间会自动用当前壁纸全屏盖住屏幕，动鼠标或按键退出。";}
   if(videoBackendButton!=null)videoBackendButton.ToolTip="内置播放器使用 Windows 自带的 WebView2，不需要额外文件；mpv 需要用 build.ps1 -WithMpv 构建（约 120 MB）。";
   if(settingsHint!=null)settingsHint.Text=(rotationOn?"轮播"+(listCount==0?"整个素材库":"列表中的 "+listCount+" 项")+"，暂停、锁屏或被全屏窗口遮挡时不切换。":"把素材“加入轮播”后打开“轮播”；列表为空时轮播整个素材库。")+"关闭窗口后驻留托盘。";
  }

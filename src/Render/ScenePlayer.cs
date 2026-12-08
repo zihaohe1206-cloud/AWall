@@ -12,7 +12,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
 namespace AWall {
-public sealed partial class ScenePlayer : IDisposable {
+public sealed class ScenePlayer : IDisposable {
  // The property alone is applied too late for the browser's earliest surface.
  static ScenePlayer(){Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR","FF000000",EnvironmentVariableTarget.Process);}
  // Profile folders in use. A folder stays here after Dispose until its browser process has exited
@@ -170,7 +170,6 @@ public sealed partial class ScenePlayer : IDisposable {
  void Resource(object s,CoreWebView2WebResourceRequestedEventArgs e){
   try{
    var uri=new Uri(e.Request.Uri);
-   if(BlockDocument(e,uri))return;
    if(uri.Scheme=="https"&&(uri.Host==AppHost||uri.Host.EndsWith("."+AppHost,StringComparison.OrdinalIgnoreCase))){
     if(uri.Host!=AppHost||!uri.AbsolutePath.StartsWith("/api/local-assets"))return;
     string rel=Uri.UnescapeDataString(uri.AbsolutePath.Substring("/api/local-assets".Length)).TrimStart('/');
@@ -234,7 +233,6 @@ public sealed partial class ScenePlayer : IDisposable {
    core.Settings.IsStatusBarEnabled=false;core.Settings.AreHostObjectsAllowed=false;core.Settings.IsZoomControlEnabled=false;
    core.SetVirtualHostNameToFolderMapping(AppHost,Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"scene"),CoreWebView2HostResourceAccessKind.DenyCors);
    MapMedia();
-   await InstallBlocks(core);if(disposed)return;
    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
    core.WebResourceRequested+=Resource;
    core.PermissionRequested+=delegate(object sender,CoreWebView2PermissionRequestedEventArgs e){e.State=CoreWebView2PermissionState.Deny;};
@@ -320,59 +318,7 @@ public sealed partial class ScenePlayer : IDisposable {
  }
  void Warn(string message){if(disposed||!warnings.Add(message))return;Warnings=warnings.Count;Write("warn "+message);if(Report!=null)Report(Kind+" 警告 "+Warnings+" 条："+message);}
  void Fail(string message){if(disposed)return;Failed=true;Ready=false;LastError=message;Write("ERROR "+message);if(Report!=null)Report(Kind+" 加载失败："+message);}
- // ---- Decoration blocks (BelowIcons) drawn by scene/blocks-overlay.js inside this page.
- // JSON array of {key, src, kind, x, y, w, h} in device pixels of this display; re-sent after every navigation.
- string blocksJson="[]";bool blocksInstalled;
- async Task InstallBlocks(CoreWebView2 core){
-  try{
-   if(Directory.Exists(BlockFolders.BuiltIn))core.SetVirtualHostNameToFolderMapping(BlockFolders.BuiltInHost,BlockFolders.BuiltIn,CoreWebView2HostResourceAccessKind.Allow);
-   Directory.CreateDirectory(BlockFolders.User);
-   core.SetVirtualHostNameToFolderMapping(BlockFolders.UserHost,BlockFolders.User,CoreWebView2HostResourceAccessKind.Allow);
-   string overlay=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"scene","blocks-overlay.js");
-   if(!File.Exists(overlay)){Write("BLOCKS overlay missing");return;}
-   core.FrameCreated+=TrackDataFrame;
-   await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(overlay,Encoding.UTF8));
-   core.NavigationCompleted+=delegate(object s,CoreWebView2NavigationCompletedEventArgs e){if(e.IsSuccess)ApplyBlocks();};
-   blocksInstalled=true;
-  }catch(Exception ex){Write("BLOCKS "+ex.Message);}
- }
- public void SetBlocks(string json){blocksJson=String.IsNullOrEmpty(json)?"[]":json;UpdateRecipients();ApplyBlocks();}
- async void ApplyBlocks(){
-  if(disposed||!blocksInstalled||View.CoreWebView2==null)return;
-  try{
-   // Data first: blocks that load afterwards get the current values from the overlay.
-   foreach(var pair in data.ToList())await DeliverData(pair.Key,pair.Value);
-   await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocks && window.__awallBlocks("+blocksJson+")");if(paused==true)await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause(true)");
-  }
-  catch(Exception ex){Write("BLOCKS apply "+ex.Message);}
- }
- // ---- Data channels (DataHub): latest JSON per channel, re-sent after every navigation.
- readonly Dictionary<string,string> data=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
- static string DataScript(string channel,string json){return "window.__awallData && window.__awallData("+new JavaScriptSerializer().Serialize(channel)+","+json+")";}
- public void SetAllData(Dictionary<string,string> values){data.Clear();if(values!=null)foreach(var pair in values)data[pair.Key]=pair.Value;}
- public async void SetData(string channel,string json){await SetDataAsync(channel,json);}
- internal async Task SetDataAsync(string channel,string json){
-  data[channel]=json;
-  if(disposed||!blocksInstalled||View.CoreWebView2==null)return;
-  try{await DeliverData(channel,json);}catch(Exception ex){Write("DATA "+ex.Message);}
- }
- // Snapshots wait until every block has loaded (or the timeout).
- public async Task<bool> BlocksReady(int timeoutMs){
-  if(mpv!=null||blocksJson=="[]")return true;
-  var until=DateTime.UtcNow.AddMilliseconds(timeoutMs);
-  while(!disposed&&DateTime.UtcNow<until){
-   try{if(View.CoreWebView2!=null&&await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksReady ? window.__awallBlocksReady() : false")=="true")return true;}catch{}
-   await Task.Delay(100);
-  }
-  return false;
- }
- public async Task<string> Eval(string script){return disposed||View.CoreWebView2==null?null:await View.CoreWebView2.ExecuteScriptAsync(script);}
- public bool SupportsBlocks {get {return mpv==null&&!UsesMpv;}}
  public async void Pause(bool value){
-  PauseScene(value);
-  if(blocksInstalled&&!disposed&&View.CoreWebView2!=null&&blocksJson!="[]")try{await View.CoreWebView2.ExecuteScriptAsync("window.__awallBlocksPause && window.__awallBlocksPause("+(value?"true":"false")+")");}catch{}
- }
- async void PauseScene(bool value){
   paused=value;if(mpv!=null){mpv.Pause(value);return;}if(disposed||!Ready||View.CoreWebView2==null||pauseBusy)return;
   pauseBusy=true;
   try{while(!disposed&&Ready&&appliedPause!=paused){bool desired=paused.Value;await View.CoreWebView2.ExecuteScriptAsync("window.awallPause && window.awallPause("+(desired?"true":"false")+")");appliedPause=desired;}}

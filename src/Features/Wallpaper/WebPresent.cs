@@ -4,6 +4,28 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 namespace AWall {
+// How often wallpaper content changes. Decides how it is shown and therefore what it costs.
+public enum PresentMode {
+ Static,   // never changes
+ Interval, // changes every few minutes (data-driven art, calendars)
+ Realtime  // animates (video, shader, live HTML)
+}
+// How the host actually shows a wallpaper (see PresentPolicy).
+public enum PresentRoute {
+ SystemWallpaper,           // hand the image to Windows; AWall renders nothing
+ SnapshotToSystemWallpaper, // render offscreen on each update, hand the image to Windows, release the renderer
+ LiveWindow                 // a live renderer in a desktop window, with pause / frame-rate rules
+}
+// "能静则静": pick the cheapest route that still shows the content correctly.
+public static class PresentPolicy {
+ // Setting the system wallpaper writes a file and may fade, so snapshots are for minutes, not seconds.
+ public const int MinSnapshotSeconds=60;
+ public static PresentRoute Choose(PresentMode present,int intervalSeconds){
+  if(present==PresentMode.Static)return PresentRoute.SystemWallpaper;
+  if(present==PresentMode.Interval&&intervalSeconds>=MinSnapshotSeconds)return PresentRoute.SnapshotToSystemWallpaper;
+  return PresentRoute.LiveWindow;
+ }
+}
 // How often an HTML wallpaper changes, declared in its <head>:
 //   <meta name="awall-present" content="interval=300">   re-render every 300 s (>= 60) and hand the image to Windows
 //   <meta name="awall-present" content="static">         render once and hand the image to Windows
@@ -12,10 +34,7 @@ namespace AWall {
 public sealed class WebPresent {
  public PresentMode Mode=PresentMode.Realtime;
  public int IntervalSeconds;
- // Data channels the page subscribes to: <meta name="awall-data" content="theme, idle">
- public List<string> Data=new List<string>();
  static readonly Regex Meta=new Regex("<meta\\b[^>]*\\bname\\s*=\\s*[\"']awall-present[\"'][^>]*>",RegexOptions.IgnoreCase);
- static readonly Regex DataMeta=new Regex("<meta\\b[^>]*\\bname\\s*=\\s*[\"']awall-data[\"'][^>]*>",RegexOptions.IgnoreCase);
  static readonly Regex Content=new Regex("\\bcontent\\s*=\\s*[\"']([^\"']*)[\"']",RegexOptions.IgnoreCase);
  static readonly Dictionary<string,Tuple<DateTime,WebPresent>> cache=new Dictionary<string,Tuple<DateTime,WebPresent>>(StringComparer.OrdinalIgnoreCase);
 
@@ -33,8 +52,6 @@ public sealed class WebPresent {
  }
  public static WebPresent Parse(string html){
   var result=new WebPresent();
-  var data=DataMeta.Match(html??"");
-  if(data.Success){var c=Content.Match(data.Value);if(c.Success)foreach(var part in c.Groups[1].Value.Split(new[]{',',';'},StringSplitOptions.RemoveEmptyEntries))if(part.Trim().Length>0)result.Data.Add(part.Trim());}
   var meta=Meta.Match(html??"");if(!meta.Success)return result;
   var content=Content.Match(meta.Value);if(!content.Success)return result;
   string value=content.Groups[1].Value.Trim().ToLowerInvariant();

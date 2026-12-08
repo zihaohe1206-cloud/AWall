@@ -22,7 +22,7 @@ if ($stale.Count -gt 0) {
   Write-Host ("Note: src\ still has " + $stale.Count + " old top-level .cs file(s) (" + (($stale | ForEach-Object { $_.Name }) -join ', ') + "). They are not compiled; run tools\Finish-Restructure.ps1 to move them into the trash folder.")
 }
 
-& "$fx\csc.exe" /nologo /target:winexe /platform:x64 /win32manifest:"$src\App\AWall.manifest" /win32icon:"$root\assets\AWall.ico" /out:"$output\AWall.exe" /reference:"$fx\WPF\PresentationFramework.dll" /reference:"$fx\WPF\PresentationCore.dll" /reference:"$fx\WPF\WindowsBase.dll" /reference:"$fx\WPF\UIAutomationClient.dll" /reference:"$fx\WPF\UIAutomationTypes.dll" /reference:System.Xaml.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Net.Http.dll /reference:"$fx\System.Runtime.dll" /reference:"$fx\System.Runtime.WindowsRuntime.dll" /reference:"$env:WINDIR\System32\WinMetadata\Windows.Foundation.winmd" /reference:"$env:WINDIR\System32\WinMetadata\Windows.Media.winmd" /reference:"$env:WINDIR\System32\WinMetadata\Windows.Storage.winmd" /reference:"$root\vendor\webview2\Microsoft.Web.WebView2.Core.dll" /reference:"$root\vendor\webview2\Microsoft.Web.WebView2.Wpf.dll" $sources
+& "$fx\csc.exe" /nologo /target:winexe /platform:x64 /win32manifest:"$src\App\AWall.manifest" /win32icon:"$root\assets\AWall.ico" /out:"$output\AWall.exe" /reference:"$fx\WPF\PresentationFramework.dll" /reference:"$fx\WPF\PresentationCore.dll" /reference:"$fx\WPF\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Net.Http.dll /reference:"$root\vendor\webview2\Microsoft.Web.WebView2.Core.dll" /reference:"$root\vendor\webview2\Microsoft.Web.WebView2.Wpf.dll" $sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 # AWallCmd.exe: console front end for the command pipe (AWall.exe --cmd does the same, but as a GUI exe
 # PowerShell and cmd do not wait for it). src\Cli is not a layer, so it is not compiled into AWall.exe.
@@ -34,9 +34,8 @@ Copy-Item -LiteralPath "$src\Platform\Set-LockImage.ps1" -Destination "$output\S
 Copy-Item "$root\vendor\webview2\*.dll" -Destination "$output" -Force
 New-Item -ItemType Directory -Path "$output\scene" -Force | Out-Null
 Copy-Item "$src\Render\scene\*" -Destination "$output\scene" -Force
-# Built-in decoration blocks (BlockFolders.BuiltIn): one folder per block with awall.json.
-New-Item -ItemType Directory -Path "$output\blocks" -Force | Out-Null
-Copy-Item "$src\Render\blocks\*" -Destination "$output\blocks" -Recurse -Force
+if (Test-Path "$output\scene\blocks-overlay.js") { Remove-Item -LiteralPath "$output\scene\blocks-overlay.js" -Force }
+if (Test-Path "$output\blocks") { Remove-Item -LiteralPath "$output\blocks" -Recurse -Force }
 Copy-Item -LiteralPath "$root\vendor\webwallgl\webwallgl.global.min.js" -Destination "$output\scene" -Force
 Copy-Item -LiteralPath "$root\vendor\webwallgl\LICENSE" -Destination "$output\scene\WebWallGL-LICENSE.txt" -Force
 Copy-Item -LiteralPath "$root\vendor\mediabunny\LICENSE" -Destination "$output\scene\Mediabunny-LICENSE.txt" -Force

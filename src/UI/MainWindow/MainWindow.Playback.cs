@@ -36,18 +36,13 @@ public partial class MainWindow {
  }
  void TransitionLog(string phase){wallpaper.TransitionLog(phase);}
  // "设为动态桌面": the selected item on the display(s) chosen in "应用到".
- async void Apply(){try{var item=library.SelectedItem as Item;if(item!=null&&AuthorizeWeb(item))await wallpaper.ApplyChosenAsync(item,applyTarget);}catch(Exception e){SetStatus(e.Message);}}
+ async void Apply(){try{var item=library.SelectedItem as Item;if(item!=null)await wallpaper.ApplyChosenAsync(item,applyTarget);}catch(Exception e){SetStatus(e.Message);}}
  // Self-tests: apply the selected item without resetting recovery or the rotation clock.
  Task ApplyAsync(){return wallpaper.ApplyItemAsync(library.SelectedItem as Item,applyTarget);}
  readonly uint taskbarCreated=RegisterWindowMessage("TaskbarCreated");
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
  IntPtr ShellMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled){
-  if(message==0x312 && reveal!=null){
-   if(wParam.ToInt32()==DesktopReveal.HotkeyId){reveal.Toggle();handled=true;}
-   else if(wParam.ToInt32()==DesktopReveal.EscapeId){reveal.Hide();handled=true;}
-   if(handled)return IntPtr.Zero;
-  }
-  if(taskbarCreated!=0&&(uint)message==taskbarCreated){wallpaper.ShellRestarted();DesktopIcons.ShellRestarted();fences.ShellRestarted();}return IntPtr.Zero;
+  if(taskbarCreated!=0&&(uint)message==taskbarCreated){wallpaper.ShellRestarted();DesktopIcons.ShellRestarted();}return IntPtr.Zero;
  }
 }
 }
