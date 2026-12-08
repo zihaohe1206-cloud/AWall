@@ -54,6 +54,8 @@ public partial class WallpaperService {
  }
  public void CycleRotationInterval(){int i=Array.IndexOf(RotationChoices,rotationMinutes);rotationMinutes=RotationChoices[(i+1)%RotationChoices.Length];SaveSetting("rotationMinutes",rotationMinutes.ToString());ResetRotationClock();RaiseRotationChanged();Say("轮播间隔："+RotationLabel(rotationMinutes)+"，从现在开始计时。");}
  public void ToggleRotationOrder(){rotationRandom=!rotationRandom;SaveSetting("rotationOrder",rotationRandom?"random":"sequential");RaiseRotationChanged();Say("轮播顺序："+(rotationRandom?"随机":"按素材库顺序")+"。");}
+ public void SetRotationInterval(int minutes){if(Array.IndexOf(RotationChoices,minutes)<0||minutes==rotationMinutes)return;rotationMinutes=minutes;SaveSetting("rotationMinutes",rotationMinutes.ToString());ResetRotationClock();RaiseRotationChanged();Say("轮播间隔："+RotationLabel(rotationMinutes)+"，从现在开始计时。");}
+ public void SetRotationOrder(bool random){if(random==rotationRandom)return;ToggleRotationOrder();}
  // rotation.set: null leaves a value unchanged. The caller has validated the values.
  public void ConfigureRotation(int? minutes,string order,bool? on){
   if(minutes.HasValue){rotationMinutes=minutes.Value;SaveSetting("rotationMinutes",rotationMinutes.ToString());}

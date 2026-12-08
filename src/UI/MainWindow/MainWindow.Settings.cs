@@ -28,10 +28,9 @@ public partial class MainWindow {
  }
  // What new MP4 players actually use: mpv only when chosen and its files are present.
  static bool MpvActive {get {return ScenePlayer.VideoBackend=="mpv"&&ScenePlayer.MpvAvailable;}}
- void CycleVideoBackend(){
-  if(ScenePlayer.VideoBackend=="builtin")ScenePlayer.VideoBackend="webview2";
-  else if(ScenePlayer.VideoBackend=="webview2"&&ScenePlayer.MpvAvailable)ScenePlayer.VideoBackend="mpv";
-  else ScenePlayer.VideoBackend="builtin";
+ void SetVideoBackend(string backend){
+  if(backend==ScenePlayer.VideoBackend)return;
+  ScenePlayer.VideoBackend=backend=="mpv"&&ScenePlayer.MpvAvailable?"mpv":backend=="webview2"?"webview2":"builtin";
   SaveSetting("videoBackend",ScenePlayer.VideoBackend);UpdateSettingsUi();
   var selected=library.SelectedItem as Item;if(selected!=null)ShowDetail(selected);
   string label=MpvActive?"mpv":ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解";
@@ -46,10 +45,6 @@ public partial class MainWindow {
   string value=LoadSetting("pkgQuality");
   ScenePlayer.PkgQuality=PkgQualityLevels.Contains(value)?value:"high";
  }
- void CyclePkgQuality(){
-  int i=Array.IndexOf(PkgQualityLevels,ScenePlayer.PkgQuality);
-  SetPkgQuality(PkgQualityLevels[(i+1)%PkgQualityLevels.Length]);
- }
  // Saves the level and reloads PKG wallpapers that are showing now. Returns the status message.
  string SetPkgQuality(string level){
   ScenePlayer.PkgQuality=level;SaveSetting("pkgQuality",level);UpdateSettingsUi();
@@ -62,17 +57,17 @@ public partial class MainWindow {
   bool rotationOn=wallpaper.RotationOn;int listCount=wallpaper.RotationListCount;
   bool overlayOn=overlay!=null&&overlay.Enabled;
   if(overlaySwitch!=null)overlaySwitch.IsChecked=overlayOn;
-  SetButtonText(rotationIntervalButton,"每 "+WallpaperService.RotationLabel(wallpaper.RotationMinutes)+"换一张");
-  SetButtonText(rotationOrderButton,wallpaper.RotationRandom?"随机顺序":"按顺序");
-  SetButtonText(videoBackendButton,"MP4："+(ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用原生）"):ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解"));
-  SetButtonText(pkgQualityButton,"PKG 画质："+PkgQualityLabel(ScenePlayer.PkgQuality));
-  if(pkgQualityButton!=null)pkgQualityButton.ToolTip="Wallpaper Engine 场景（PKG）的辉光等后处理特效分辨率：原画质 1.0 倍、均衡 0.7 倍、省电 0.4 倍，或关闭特效。档位越低越省内存和显存，特效越模糊。";
-  if(overlay!=null)SetButtonText(overlayMinutesButton,"闲置 "+IdleOverlay.Label(overlay.Minutes)+"后遮罩");
+  SetPopupText(rotationIntervalButton,"每 "+WallpaperService.RotationLabel(wallpaper.RotationMinutes));
+  SetPopupText(rotationOrderButton,wallpaper.RotationRandom?"随机":"按素材库顺序");
+  SetPopupText(videoBackendButton,ScenePlayer.VideoBackend=="mpv"?(ScenePlayer.MpvAvailable?"mpv":"mpv（未找到，用原生）"):ScenePlayer.VideoBackend=="webview2"?"WebView2":"原生硬解");
+  SetPopupText(pkgQualityButton,PkgQualityLabel(ScenePlayer.PkgQuality));
+  if(pkgQualityButton!=null)pkgQualityButton.ToolTip="后处理特效分辨率：原画质 1.0 倍、均衡 0.7 倍、省电 0.4 倍，或关闭特效。";
+  if(overlay!=null)SetPopupText(overlayMinutesButton,IdleOverlay.Label(overlay.Minutes));
+  SetPopupText(themePopup,themeMode=="light"?"浅色":themeMode=="dark"?"深色":"跟随系统");
   if(rotationIntervalButton!=null)rotationIntervalButton.IsEnabled=rotationOn;
   if(rotationOrderButton!=null)rotationOrderButton.IsEnabled=rotationOn;
-  if(overlayMinutesButton!=null){overlayMinutesButton.IsEnabled=overlayOn;overlayMinutesButton.ToolTip="开启“桌面锁屏遮罩”后，电脑闲置达到设定时间会自动用当前壁纸全屏盖住屏幕，动鼠标或按键退出。";}
-  if(videoBackendButton!=null)videoBackendButton.ToolTip="默认使用 Windows 原生 Media Foundation 硬件解码（零子进程、极低内存；不支持的编码自动回退 WebView2）；可切换 WebView2 或 mpv。";
-  if(settingsHint!=null)settingsHint.Text=(rotationOn?"轮播"+(listCount==0?"整个素材库":"列表中的 "+listCount+" 项")+"，暂停、锁屏或被全屏窗口遮挡时不切换。":"把素材“加入轮播”后打开“轮播”；列表为空时轮播整个素材库。")+"关闭窗口后驻留托盘。";
+  if(overlayMinutesButton!=null)overlayMinutesButton.IsEnabled=overlayOn;
+  if(settingsHint!=null)settingsHint.Text=rotationOn?"正在轮播"+(listCount==0?"整个素材库":"轮播列表中的 "+listCount+" 项")+"。暂停、锁屏或被全屏窗口遮挡时不切换。":"在素材详情里点“加入轮播”建立轮播列表；列表为空时轮播整个素材库。";
  }
  // ---- Start with Windows (registry details in Platform/Autostart.cs)
  void SetAutostart(bool on){
@@ -96,24 +91,24 @@ public partial class MainWindow {
  void SaveSetting(string key,string value){try{AppSettings.Set(key,value);}catch(Exception e){TransitionLog("save-setting-failed: "+e.Message);}}
  // ---- Theme: follow Windows (default) -> light -> dark, remembered in settings.ini.
  bool ResolveDark(){return themeMode=="dark"||(themeMode=="system"&&Theme.SystemPrefersDark());}
- void CycleTheme(){
-  themeMode=themeMode=="system"?"light":themeMode=="light"?"dark":"system";
-  SaveSettings();
-  ApplyTheme();
+ void SetThemeMode(string mode){
+  if(mode==themeMode)return;
+  themeMode=mode;SaveSettings();ApplyTheme();
+ }
+ // Acrylic behind the window when Windows allows it (palette already chosen for it); if DWM refuses,
+ // fall back to the opaque palette so the window never shows black.
+ void ApplyBackdrop(){
+  bool on=Theme.Backdrop(windowHandle,darkNow,glassNow);
+  if(glassNow&&!on&&windowHandle!=IntPtr.Zero){glassNow=false;Resources.MergedDictionaries[0]=Theme.Palette(darkNow,false);}
  }
  void ApplyTheme(){
-  darkNow=ResolveDark();Resources.MergedDictionaries[0]=Theme.Palette(darkNow);
-  Theme.TitleBar(windowHandle,darkNow);ApplyMenuTheme();UpdateThemeButton();
+  darkNow=ResolveDark();glassNow=Theme.GlassAvailable();Resources.MergedDictionaries[0]=Theme.Palette(darkNow,glassNow);
+  ApplyBackdrop();ApplyMenuTheme();UpdateSettingsUi();
   if(propsWindow!=null)propsWindow.UpdateTitleBar(darkNow);
  }
- void UpdateThemeButton(){
-  if(themeGlyph==null)return;
-  themeGlyph.Text=themeMode=="light"?"\uE706":themeMode=="dark"?"\uE708":"\uE770";
-  themeButton.ToolTip="主题："+(themeMode=="light"?"浅色":themeMode=="dark"?"深色":"跟随系统")+"（点击切换）";
- }
  void PreferenceChanged(object s,UserPreferenceChangedEventArgs e){
-  if(e.Category!=UserPreferenceCategory.General&&e.Category!=UserPreferenceCategory.Color)return;
-  Dispatcher.BeginInvoke(new Action(delegate{if(themeMode=="system"&&ResolveDark()!=darkNow)ApplyTheme();}));
+  if(e.Category!=UserPreferenceCategory.General&&e.Category!=UserPreferenceCategory.Color&&e.Category!=UserPreferenceCategory.Accessibility)return;
+  Dispatcher.BeginInvoke(new Action(delegate{if((themeMode=="system"&&ResolveDark()!=darkNow)||Theme.GlassAvailable()!=glassNow)ApplyTheme();}));
  }
 }
 }

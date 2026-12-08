@@ -18,16 +18,49 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace AWall {
+// Visual system. Two layers, after Apple's HIG (materials.md, liquid-glass.md):
+//  - functional layer (window backdrop, sidebar, toolbar): Windows 11 Acrylic, so the user's own
+//    wallpaper shows through blurred — the window is a pane of frosted glass over the desktop;
+//  - content layer (detail card, preview, settings groups): near-opaque surfaces for legibility.
+// Without Acrylic (Windows 10, "Transparency effects" off, high contrast) every surface is opaque.
 public static class Theme {
- // Status colours that read well on both palettes.
- public static readonly SolidColorBrush Ok=Hex("#22C38E"),Warn=Hex("#F5B014"),Idle=Hex("#8A93A6"),Accent=Hex("#7C6CFF");
- static readonly string[] Keys={"Bg","Surface","Line","Text","Muted","Faint","PreviewBack","Hover","Selected","SelectedLine","ButtonBack","ButtonLine","InputBack","TrackOff","KnobOff","ScrollThumb","ScrollThumbHover","IconFaint","Overlay","Accent","DangerFore","DangerBack","DangerLine","VideoBack","VideoFore","SceneBack","SceneFore","WebBack","WebFore","ImageBack","ImageFore"};
- const string DarkColors="#0E131E #151B29 #252E43 #E8ECF5 #97A1B7 #667089 #0A0E17 #1B2234 #242D46 #323D5C #1F273A #2C364E #0F1421 #2A3349 #AEB7CB #323C55 #4A5676 #343E57 #FFFFFF #8B7CFF #FF9EAA #2A1D29 #4A2A3C #123A40 #5EEAD4 #2B2558 #B3A8FF #252C3C #8C97AD #3A2F14 #F5C66B";
- const string LightColors="#F3F5FA #FFFFFF #E2E6EF #1A2030 #5A6478 #8A93A6 #EEF1F6 #F1F3F8 #EDEAFF #D6D0FF #F4F6FA #DDE2EC #F6F7FB #D3D9E4 #FFFFFF #CBD2DF #AEB7C8 #C3CAD8 #000000 #6D55F5 #C2334A #FDECEF #F5C6CF #DDF7F2 #0F8B7A #ECE8FF #5B45D6 #EEF0F4 #6B7385 #FFF3D6 #8A5A00";
- public static ResourceDictionary Palette(bool dark){var palette=new ResourceDictionary();var colors=(dark?DarkColors:LightColors).Split(' ');for(int i=0;i<Keys.Length;i++)palette[Keys[i]]=Hex(colors[i]);return palette;}
+ // Status colours that read well on both palettes. Green = on / playing (same as the switch track).
+ public static readonly SolidColorBrush Ok=Hex("#34C759"),Warn=Hex("#FF9F0A"),Idle=Hex("#8E8E93"),Accent=Hex("#0071E3");
+ // key, light, dark. Values may carry alpha (#AARRGGBB). Text colours meet 4.5:1 on Surface.
+ static readonly string[,] Base={
+  {"WindowBg","#F5F5F7","#1C1C1E"},{"Bg","#F5F5F7","#1C1C1E"},{"Surface","#FFFFFF","#2C2C2E"},{"Line","#1A000000","#24FFFFFF"},
+  {"Text","#1D1D1F","#F5F5F7"},{"Muted","#55555A","#B4B4B9"},{"Faint","#6B6B70","#98989D"},
+  {"PreviewBack","#0D000000","#14FFFFFF"},{"Hover","#0F000000","#17FFFFFF"},{"Selected","#260071E3","#470A84FF"},{"SelectedLine","#00000000","#00000000"},
+  {"ButtonBack","#FFFFFF","#3A3A3C"},{"ButtonLine","#1F000000","#1AFFFFFF"},{"InputBack","#FFFFFF","#3A3A3C"},
+  {"TrackOff","#29787880","#5C787880"},{"KnobOff","#FFFFFF","#FFFFFF"},{"TrackOn","#34C759","#30D158"},
+  {"ScrollThumb","#33000000","#40FFFFFF"},{"ScrollThumbHover","#66000000","#73FFFFFF"},{"IconFaint","#8E8E93","#636366"},{"Overlay","#000000","#FFFFFF"},
+  {"Accent","#0066D6","#4DA3FF"},{"AccentFill","#0071E3","#0071E3"},{"OnAccent","#FFFFFF","#FFFFFF"},
+  {"DangerFore","#D70015","#FF6961"},{"DangerBack","#14FF3B30","#1FFF453A"},{"DangerLine","#33FF3B30","#40FF453A"},
+  {"Group","#08000000","#0DFFFFFF"},{"Capsule","#B3FFFFFF","#24FFFFFF"},{"SegmentBack","#14767680","#29767680"},{"SegmentOn","#FFFFFF","#636366"},
+  {"MenuBack","#F7F7F8","#2C2C2E"},{"MenuLine","#1F000000","#33FFFFFF"},
+  {"VideoBack","#DDF7F2","#123A40"},{"VideoFore","#0B6E61","#5EEAD4"},{"SceneBack","#ECE8FF","#2B2558"},{"SceneFore","#5B45D6","#B3A8FF"},
+  {"WebBack","#EEF0F4","#252C3C"},{"WebFore","#555D6E","#8C97AD"},{"ImageBack","#FFF3D6","#3A2F14"},{"ImageFore","#8A5A00","#F5C66B"}};
+ // Overrides while Acrylic is on: the window itself is the glass; controls on it turn translucent.
+ static readonly string[,] Glass={
+  {"WindowBg","#14FFFFFF","#38161618"},{"Surface","#E0FFFFFF","#D92A2A2C"},{"ButtonBack","#C7FFFFFF","#1FFFFFFF"},{"InputBack","#A6FFFFFF","#1AFFFFFF"}};
+ public static ResourceDictionary Palette(bool dark,bool glass){
+  var palette=new ResourceDictionary();int column=dark?2:1;
+  for(int i=0;i<Base.GetLength(0);i++)palette[Base[i,0]]=Hex(Base[i,column]);
+  if(glass)for(int i=0;i<Glass.GetLength(0);i++)palette[Glass[i,0]]=Hex(Glass[i,column]);
+  return palette;
+ }
  // Windows "app mode" setting; AppsUseLightTheme=0 means dark. Missing value = light (Windows default).
  public static bool SystemPrefersDark(){
   try{using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){object value=key==null?null:key.GetValue("AppsUseLightTheme");return value is int&&(int)value==0;}}catch{return false;}
+ }
+ // Acrylic needs Windows 11 22H2 (build 22621) for DWMWA_SYSTEMBACKDROP_TYPE, and is skipped when the
+ // user turned off "Transparency effects" (the Windows counterpart of Reduce Transparency) or uses a
+ // high-contrast theme. The build comes from the registry: Environment.OSVersion is capped by the manifest.
+ public static bool GlassAvailable(){
+  if(SystemParameters.HighContrast)return false;
+  try{using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){object value=key==null?null:key.GetValue("EnableTransparency");if(value is int&&(int)value==0)return false;}}catch{}
+  try{using(var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")){int build;if(key!=null&&int.TryParse(key.GetValue("CurrentBuildNumber") as string,out build))return build>=22621;}}catch{}
+  return false;
  }
  public static SolidColorBrush Hex(string hex){var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));brush.Freeze();return brush;}
  static string AssetPath(string name){return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name);}
@@ -57,63 +90,127 @@ public static class Theme {
   return System.Drawing.SystemIcons.Application;
  }
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attribute,ref int value,int size);
- // Title bar matching the palette: immersive dark mode (Win10 1809+ / Win11) and,
- // on Win11, caption, text and border colours.
- public static void TitleBar(IntPtr handle,bool dark){
-  if(handle==IntPtr.Zero)return;
-  try{int on=dark?1:0;if(DwmSetWindowAttribute(handle,20,ref on,4)!=0)DwmSetWindowAttribute(handle,19,ref on,4);
-   int caption=dark?0x001E130E:0x00FAF5F3;DwmSetWindowAttribute(handle,35,ref caption,4);
-   int text=dark?0x00F5ECE8:0x0030201A;DwmSetWindowAttribute(handle,36,ref text,4);
-   int border=dark?0x00432E25:0x00EFE6E2;DwmSetWindowAttribute(handle,34,ref border,4);}catch{}
+ [StructLayout(LayoutKind.Sequential)] struct Margins {public int Left,Right,Top,Bottom;}
+ [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h,ref Margins margins);
+ const int ImmersiveDark=20,ImmersiveDarkOld=19,BorderColor=34,CaptionColor=35,TextColor=36,BackdropType=38;
+ const int BackdropNone=1,BackdropAcrylic=3;
+ // Opaque title bar matching the palette (dialogs, and the main window without glass).
+ public static void TitleBar(IntPtr handle,bool dark){Backdrop(handle,dark,false);}
+ // Turns Acrylic on or off for a window. Returns true only when Acrylic is now active; the caller
+ // then paints the client area with the translucent palette, otherwise with the opaque one.
+ public static bool Backdrop(IntPtr handle,bool dark,bool glass){
+  if(handle==IntPtr.Zero)return false;
+  try{
+   int on=dark?1:0;if(DwmSetWindowAttribute(handle,ImmersiveDark,ref on,4)!=0)DwmSetWindowAttribute(handle,ImmersiveDarkOld,ref on,4);
+   var source=HwndSource.FromHwnd(handle);
+   if(glass){
+    int type=BackdropAcrylic;
+    if(DwmSetWindowAttribute(handle,BackdropType,ref type,4)==0){
+     // The whole client area becomes "frame" so DWM draws the backdrop behind WPF's transparent pixels.
+     var all=new Margins(){Left=-1,Right=-1,Top=-1,Bottom=-1};DwmExtendFrameIntoClientArea(handle,ref all);
+     if(source!=null&&source.CompositionTarget!=null)source.CompositionTarget.BackgroundColor=Colors.Transparent;
+     int auto=unchecked((int)0xFFFFFFFF);DwmSetWindowAttribute(handle,CaptionColor,ref auto,4);DwmSetWindowAttribute(handle,TextColor,ref auto,4);DwmSetWindowAttribute(handle,BorderColor,ref auto,4);
+     return true;
+    }
+   }
+   int none=BackdropNone;DwmSetWindowAttribute(handle,BackdropType,ref none,4);
+   var zero=new Margins();DwmExtendFrameIntoClientArea(handle,ref zero);
+   if(source!=null&&source.CompositionTarget!=null)source.CompositionTarget.BackgroundColor=dark?Color.FromRgb(0x1C,0x1C,0x1E):Color.FromRgb(0xF5,0xF5,0xF7);
+   // COLORREF is 0x00BBGGRR.
+   int caption=dark?0x001E1C1C:0x00F7F5F5;DwmSetWindowAttribute(handle,CaptionColor,ref caption,4);
+   int text=dark?0x00F7F5F5:0x001F1D1D;DwmSetWindowAttribute(handle,TextColor,ref text,4);
+   int border=dark?0x003C3A3A:0x00E0E0E0;DwmSetWindowAttribute(handle,BorderColor,ref border,4);
+  }catch{}
+  return false;
  }
  const string Xaml=@"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
  <FontFamily x:Key='IconFont'>Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+ <!-- Focus rings only for keyboard navigation: WPF draws FocusVisualStyle on Tab, never on a mouse click. -->
+ <Style x:Key='FocusRing'><Setter Property='Control.Template'><Setter.Value><ControlTemplate><Border Margin='-3' CornerRadius='11' BorderBrush='{DynamicResource Accent}' BorderThickness='2'/></ControlTemplate></Setter.Value></Setter></Style>
+ <Style x:Key='FocusRingTight'><Setter Property='Control.Template'><Setter.Value><ControlTemplate><Border Margin='-1' CornerRadius='8' BorderBrush='{DynamicResource Accent}' BorderThickness='2'/></ControlTemplate></Setter.Value></Setter></Style>
+ <Style x:Key='FocusRingRow'><Setter Property='Control.Template'><Setter.Value><ControlTemplate><Border Margin='0,0,4,2' CornerRadius='10' BorderBrush='{DynamicResource Accent}' BorderThickness='2'/></ControlTemplate></Setter.Value></Setter></Style>
  <Style x:Key='BaseButton' TargetType='Button'>
   <Setter Property='Foreground' Value='{DynamicResource Text}'/>
   <Setter Property='Background' Value='{DynamicResource ButtonBack}'/>
   <Setter Property='BorderBrush' Value='{DynamicResource ButtonLine}'/>
   <Setter Property='BorderThickness' Value='1'/>
-  <Setter Property='Padding' Value='14,8,16,8'/>
+  <Setter Property='Padding' Value='13,6,15,7'/>
   <Setter Property='Margin' Value='0,0,8,8'/>
-  <Setter Property='MinHeight' Value='36'/>
+  <Setter Property='MinHeight' Value='32'/>
   <Setter Property='Cursor' Value='Hand'/>
-  <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+  <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
   <Setter Property='Template'>
    <Setter.Value>
     <ControlTemplate TargetType='Button'>
      <Grid SnapsToDevicePixels='True'>
       <Border x:Name='bd' CornerRadius='8' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'/>
       <Border x:Name='hl' CornerRadius='8' Background='{DynamicResource Overlay}' Opacity='0'/>
-      <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center'/>
+      <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/>
      </Grid>
      <ControlTemplate.Triggers>
-      <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='hl' Property='Opacity' Value='0.07'/></Trigger>
-      <Trigger Property='IsPressed' Value='True'><Setter TargetName='hl' Property='Opacity' Value='0.14'/></Trigger>
-      <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='bd' Property='BorderBrush' Value='{DynamicResource Accent}'/></Trigger>
-      <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger>
+      <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='hl' Property='Opacity' Value='0.06'/></Trigger>
+      <Trigger Property='IsPressed' Value='True'><Setter TargetName='hl' Property='Opacity' Value='0.12'/></Trigger>
+      <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.4'/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value>
   </Setter>
  </Style>
  <Style x:Key='SoftButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'/>
- <Style x:Key='IconButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'>
-  <Setter Property='Padding' Value='10,8'/>
-  <Setter Property='Margin' Value='0,0,10,0'/>
-  <Setter Property='MinWidth' Value='38'/>
+ <!-- Toolbar / capsule buttons: no chrome until hovered. -->
+ <Style x:Key='PlainButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'>
+  <Setter Property='Background' Value='Transparent'/>
+  <Setter Property='BorderBrush' Value='Transparent'/>
+  <Setter Property='Padding' Value='8,6'/>
+  <Setter Property='Margin' Value='0'/>
+  <Setter Property='MinWidth' Value='32'/>
+  <Setter Property='MinHeight' Value='32'/>
  </Style>
+ <Style x:Key='IconButton' TargetType='Button' BasedOn='{StaticResource PlainButton}'/>
+ <!-- One prominent action per view: colour the background, not the label (liquid-glass.md). -->
  <Style x:Key='PrimaryButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'>
-  <Setter Property='Foreground' Value='#FFFFFF'/>
+  <Setter Property='Foreground' Value='{DynamicResource OnAccent}'/>
+  <Setter Property='Background' Value='{DynamicResource AccentFill}'/>
   <Setter Property='BorderThickness' Value='0'/>
   <Setter Property='FontWeight' Value='SemiBold'/>
-  <Setter Property='Background'>
-   <Setter.Value><LinearGradientBrush StartPoint='0,0' EndPoint='1,1'><GradientStop Color='#7C61FF' Offset='0'/><GradientStop Color='#3C8CF0' Offset='1'/></LinearGradientBrush></Setter.Value>
-  </Setter>
+  <Setter Property='MinHeight' Value='36'/>
+  <Setter Property='Padding' Value='18,7,20,8'/>
  </Style>
  <Style x:Key='DangerButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'>
   <Setter Property='Foreground' Value='{DynamicResource DangerFore}'/>
   <Setter Property='Background' Value='{DynamicResource DangerBack}'/>
   <Setter Property='BorderBrush' Value='{DynamicResource DangerLine}'/>
+ </Style>
+ <!-- Pop-up button: shows the current value, opens a menu of every choice. -->
+ <Style x:Key='PopupButton' TargetType='Button' BasedOn='{StaticResource BaseButton}'>
+  <Setter Property='Margin' Value='0'/>
+  <Setter Property='Padding' Value='11,4,9,5'/>
+  <Setter Property='MinHeight' Value='28'/>
+  <Setter Property='MinWidth' Value='120'/>
+  <Setter Property='HorizontalContentAlignment' Value='Stretch'/>
+ </Style>
+ <!-- Segmented control: the selected segment is lifted on a white (dark: grey) pill. -->
+ <Style x:Key='SegmentButton' TargetType='Button'>
+  <Setter Property='Foreground' Value='{DynamicResource Text}'/>
+  <Setter Property='Background' Value='Transparent'/>
+  <Setter Property='Padding' Value='12,3,12,4'/>
+  <Setter Property='MinHeight' Value='26'/>
+  <Setter Property='FontSize' Value='12'/>
+  <Setter Property='Cursor' Value='Hand'/>
+  <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRingTight}'/>
+  <Setter Property='Template'>
+   <Setter.Value>
+    <ControlTemplate TargetType='Button'>
+     <Grid SnapsToDevicePixels='True'>
+      <Border x:Name='bd' CornerRadius='6' Background='{TemplateBinding Background}'/>
+      <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center'/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.4'/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
  </Style>
  <Style x:Key='SlimScrollBar' TargetType='ScrollBar'>
   <Setter Property='Width' Value='8'/>
@@ -137,6 +234,9 @@ public static class Theme {
    </Setter.Value>
   </Setter>
  </Style>
+ <Style x:Key='SlimScroll' TargetType='ScrollViewer'>
+  <Style.Resources><Style TargetType='ScrollBar' BasedOn='{StaticResource SlimScrollBar}'/></Style.Resources>
+ </Style>
  <Style x:Key='Library' TargetType='ListBox'>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='BorderThickness' Value='0'/>
@@ -156,27 +256,22 @@ public static class Theme {
    <Style TargetType='ScrollBar' BasedOn='{StaticResource SlimScrollBar}'/>
    <Style TargetType='ListBoxItem'>
     <Setter Property='Foreground' Value='{DynamicResource Text}'/>
-    <Setter Property='Margin' Value='0,0,4,4'/>
-    <Setter Property='Padding' Value='8'/>
+    <Setter Property='Margin' Value='0,0,4,2'/>
+    <Setter Property='Padding' Value='6'/>
     <Setter Property='Cursor' Value='Hand'/>
-    <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRingRow}'/>
     <Setter Property='HorizontalContentAlignment' Value='Stretch'/>
     <Setter Property='Template'>
      <Setter.Value>
       <ControlTemplate TargetType='ListBoxItem'>
        <Grid>
-        <Border x:Name='bd' CornerRadius='8' Background='Transparent' BorderBrush='Transparent' BorderThickness='1' Padding='{TemplateBinding Padding}'>
+        <Border x:Name='bd' CornerRadius='10' Background='Transparent' BorderBrush='Transparent' BorderThickness='1.5' Padding='{TemplateBinding Padding}'>
          <ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/>
         </Border>
-        <Border x:Name='bar' Width='3' CornerRadius='1.5' Background='{DynamicResource Accent}' HorizontalAlignment='Left' Margin='0,14' Visibility='Collapsed'/>
        </Grid>
        <ControlTemplate.Triggers>
         <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='bd' Property='Background' Value='{DynamicResource Hover}'/></Trigger>
-        <Trigger Property='IsSelected' Value='True'>
-         <Setter TargetName='bd' Property='Background' Value='{DynamicResource Selected}'/>
-         <Setter TargetName='bd' Property='BorderBrush' Value='{DynamicResource SelectedLine}'/>
-         <Setter TargetName='bar' Property='Visibility' Value='Visible'/>
-        </Trigger>
+        <Trigger Property='IsSelected' Value='True'><Setter TargetName='bd' Property='Background' Value='{DynamicResource Selected}'/></Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>
      </Setter.Value>
@@ -187,15 +282,15 @@ public static class Theme {
  <DataTemplate x:Key='ItemTemplate'>
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition Width='Auto'/><ColumnDefinition Width='*'/></Grid.ColumnDefinitions>
-   <Border Width='76' Height='44' CornerRadius='6' Background='{DynamicResource PreviewBack}'>
+   <Border Width='76' Height='44' CornerRadius='7' Background='{DynamicResource PreviewBack}'>
     <Grid>
      <TextBlock Text='&#xEB9F;' FontFamily='{StaticResource IconFont}' FontSize='16' Foreground='{DynamicResource IconFaint}' HorizontalAlignment='Center' VerticalAlignment='Center'/>
-     <Border CornerRadius='6'><Border.Background><ImageBrush ImageSource='{Binding Thumb}' Stretch='UniformToFill'/></Border.Background></Border>
+     <Border CornerRadius='7'><Border.Background><ImageBrush ImageSource='{Binding Thumb}' Stretch='UniformToFill'/></Border.Background></Border>
     </Grid>
    </Border>
    <StackPanel Grid.Column='1' Margin='12,0,4,0' VerticalAlignment='Center' ToolTip='{Binding Title}'>
     <TextBlock Text='{Binding Title}' TextTrimming='CharacterEllipsis' FontSize='13'/>
-    <Border x:Name='badge' Margin='0,6,0,0' HorizontalAlignment='Left' CornerRadius='4' Padding='6,0,6,1' Background='{DynamicResource WebBack}'>
+    <Border x:Name='badge' Margin='0,5,0,0' HorizontalAlignment='Left' CornerRadius='4' Padding='6,0,6,1' Background='{DynamicResource WebBack}'>
      <TextBlock x:Name='badgeText' Text='{Binding Badge}' FontSize='10.5' FontWeight='SemiBold' Foreground='{DynamicResource WebFore}'/>
     </Border>
    </StackPanel>
@@ -212,7 +307,7 @@ public static class Theme {
   <Setter Property='SelectionBrush' Value='{DynamicResource Accent}'/>
   <Setter Property='Background' Value='{DynamicResource InputBack}'/>
   <Setter Property='BorderBrush' Value='{DynamicResource Line}'/>
-  <Setter Property='Height' Value='34'/>
+  <Setter Property='Height' Value='32'/>
   <Setter Property='VerticalContentAlignment' Value='Center'/>
   <Setter Property='Template'>
    <Setter.Value>
@@ -220,43 +315,92 @@ public static class Theme {
      <Border x:Name='bd' CornerRadius='8' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1'>
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width='Auto'/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <TextBlock Text='&#xE721;' FontFamily='{StaticResource IconFont}' FontSize='13' Foreground='{DynamicResource Faint}' Margin='11,0,0,0' VerticalAlignment='Center'/>
-       <TextBlock x:Name='hint' Grid.Column='1' Text='搜索素材名称' Foreground='{DynamicResource Faint}' Margin='10,0,0,0' VerticalAlignment='Center' IsHitTestVisible='False' Visibility='Collapsed'/>
-       <ScrollViewer x:Name='PART_ContentHost' Grid.Column='1' Margin='6,0,8,0' VerticalAlignment='Center'/>
+       <TextBlock Text='&#xE721;' FontFamily='{StaticResource IconFont}' FontSize='13' Foreground='{DynamicResource Faint}' Margin='10,0,0,0' VerticalAlignment='Center'/>
+       <TextBlock x:Name='hint' Grid.Column='1' Text='搜索' Foreground='{DynamicResource Faint}' Margin='9,0,0,0' VerticalAlignment='Center' IsHitTestVisible='False' Visibility='Collapsed'/>
+       <ScrollViewer x:Name='PART_ContentHost' Grid.Column='1' Margin='5,0,8,0' VerticalAlignment='Center'/>
       </Grid>
      </Border>
      <ControlTemplate.Triggers>
       <Trigger Property='Text' Value=''><Setter TargetName='hint' Property='Visibility' Value='Visible'/></Trigger>
-      <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='bd' Property='BorderBrush' Value='{DynamicResource Accent}'/></Trigger>
+      <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='bd' Property='BorderBrush' Value='{DynamicResource Accent}'/><Setter TargetName='bd' Property='BorderThickness' Value='2'/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value>
   </Setter>
  </Style>
+ <!-- On / off switch: green track when on, white knob with a soft shadow, focus ring for keyboard use. -->
  <Style x:Key='Switch' TargetType='CheckBox'>
   <Setter Property='Foreground' Value='{DynamicResource Text}'/>
   <Setter Property='Cursor' Value='Hand'/>
-  <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+  <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
   <Setter Property='Template'>
    <Setter.Value>
     <ControlTemplate TargetType='CheckBox'>
      <StackPanel Orientation='Horizontal' Background='Transparent'>
-      <Grid Width='40' Height='22' VerticalAlignment='Center'>
-       <Border x:Name='track' CornerRadius='11' Background='{DynamicResource TrackOff}'/>
-       <Ellipse x:Name='knob' Width='16' Height='16' Fill='{DynamicResource KnobOff}' HorizontalAlignment='Left' Margin='3,0,0,0'/>
+      <Grid Width='40' Height='24' VerticalAlignment='Center'>
+       <Border x:Name='track' CornerRadius='12' Background='{DynamicResource TrackOff}'/>
+       <Ellipse x:Name='knob' Width='20' Height='20' Fill='{DynamicResource KnobOff}' HorizontalAlignment='Left' Margin='2,0,0,0'>
+        <Ellipse.Effect><DropShadowEffect BlurRadius='4' ShadowDepth='1' Direction='270' Opacity='0.25' Color='#000000'/></Ellipse.Effect>
+       </Ellipse>
       </Grid>
-      <ContentPresenter Margin='10,0,0,0' VerticalAlignment='Center'/>
+      <ContentPresenter x:Name='label' Margin='10,0,0,0' VerticalAlignment='Center'/>
      </StackPanel>
      <ControlTemplate.Triggers>
+      <Trigger Property='Content' Value='{x:Null}'><Setter TargetName='label' Property='Visibility' Value='Collapsed'/></Trigger>
       <Trigger Property='IsChecked' Value='True'>
-       <Setter TargetName='track' Property='Background' Value='#7C61FF'/>
+       <Setter TargetName='track' Property='Background' Value='{DynamicResource TrackOn}'/>
        <Setter TargetName='knob' Property='HorizontalAlignment' Value='Right'/>
-       <Setter TargetName='knob' Property='Margin' Value='0,0,3,0'/>
-       <Setter TargetName='knob' Property='Fill' Value='#FFFFFF'/>
+       <Setter TargetName='knob' Property='Margin' Value='0,0,2,0'/>
       </Trigger>
+      <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.4'/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value>
+  </Setter>
+ </Style>
+ <!-- Menus opened by pop-up buttons and the + button. -->
+ <Style x:Key='PopupMenu' TargetType='ContextMenu'>
+  <Setter Property='Foreground' Value='{DynamicResource Text}'/>
+  <Setter Property='HasDropShadow' Value='False'/>
+  <Setter Property='OverridesDefaultStyle' Value='True'/>
+  <Setter Property='Template'>
+   <Setter.Value>
+    <ControlTemplate TargetType='ContextMenu'>
+     <Border Margin='0,4,12,14' Padding='5' CornerRadius='10' Background='{DynamicResource MenuBack}' BorderBrush='{DynamicResource MenuLine}' BorderThickness='1' MinWidth='{TemplateBinding MinWidth}'>
+      <Border.Effect><DropShadowEffect BlurRadius='18' ShadowDepth='4' Direction='270' Opacity='0.22' Color='#000000'/></Border.Effect>
+      <StackPanel IsItemsHost='True' KeyboardNavigation.DirectionalNavigation='Cycle'/>
+     </Border>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key='PopupMenuItem' TargetType='MenuItem'>
+  <Setter Property='Foreground' Value='{DynamicResource Text}'/>
+  <Setter Property='OverridesDefaultStyle' Value='True'/>
+  <Setter Property='Cursor' Value='Hand'/>
+  <Setter Property='Template'>
+   <Setter.Value>
+    <ControlTemplate TargetType='MenuItem'>
+     <Border x:Name='bd' CornerRadius='6' Padding='6,5,14,6' Background='Transparent'>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width='22'/><ColumnDefinition Width='*'/></Grid.ColumnDefinitions>
+       <TextBlock x:Name='check' Text='&#xE73E;' FontFamily='{StaticResource IconFont}' FontSize='12' VerticalAlignment='Center' Visibility='Hidden'/>
+       <ContentPresenter Grid.Column='1' ContentSource='Header' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property='IsChecked' Value='True'><Setter TargetName='check' Property='Visibility' Value='Visible'/></Trigger>
+      <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='bd' Property='Background' Value='{DynamicResource AccentFill}'/><Setter Property='Foreground' Value='{DynamicResource OnAccent}'/></Trigger>
+      <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.4'/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key='PopupMenuSeparator' TargetType='Separator'>
+  <Setter Property='OverridesDefaultStyle' Value='True'/>
+  <Setter Property='Template'>
+   <Setter.Value><ControlTemplate TargetType='Separator'><Border Height='1' Margin='8,4' Background='{DynamicResource Line}'/></ControlTemplate></Setter.Value>
   </Setter>
  </Style>
 </ResourceDictionary>";

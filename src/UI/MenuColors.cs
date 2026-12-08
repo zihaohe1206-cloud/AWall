@@ -22,8 +22,8 @@ namespace AWall {
 public sealed class MenuColors : Forms.ProfessionalColorTable {
  readonly System.Drawing.Color back,border,selected,pressed;
  public MenuColors(bool dark){
-  back=dark?C(22,28,42):C(255,255,255);border=dark?C(44,54,78):C(222,226,236);
-  selected=dark?C(38,46,70):C(237,234,255);pressed=dark?C(46,56,84):C(224,219,255);
+  back=dark?C(44,44,46):C(247,247,248);border=dark?C(72,72,74):C(222,222,226);
+  selected=dark?C(64,64,68):C(229,229,234);pressed=dark?C(78,78,82):C(216,216,222);
  }
  static System.Drawing.Color C(int r,int g,int b){return System.Drawing.Color.FromArgb(r,g,b);}
  public override System.Drawing.Color ToolStripDropDownBackground {get {return back;}}

@@ -41,9 +41,9 @@ public partial class MainWindow {
  void ApplyMenuTheme(){
   if(trayMenu==null)return;
   trayMenu.Renderer=new Forms.ToolStripProfessionalRenderer(new MenuColors(darkNow)){RoundedEdges=false};
-  var text=darkNow?System.Drawing.Color.FromArgb(232,236,245):System.Drawing.Color.FromArgb(26,32,48);
+  var text=darkNow?System.Drawing.Color.FromArgb(245,245,247):System.Drawing.Color.FromArgb(29,29,31);
   foreach(Forms.ToolStripItem item in trayMenu.Items)item.ForeColor=text;
-  trayNow.ForeColor=darkNow?System.Drawing.Color.FromArgb(151,161,183):System.Drawing.Color.FromArgb(90,100,120);
+  trayNow.ForeColor=darkNow?System.Drawing.Color.FromArgb(152,152,157):System.Drawing.Color.FromArgb(107,107,112);
  }
 }
 }
